@@ -130,11 +130,11 @@ class TareoReportTest extends TestCase
         // Lunes: 4 marcaciones, HT 1 = 4:45, HT 2 = 3:40, tardanzas 15 + 20 y semana en la primera fila
         $this->assertSame(['ADM', 'Ag. Trujillo', 'Ventura Romero, Segundo', 2, 'lunes, 2 de noviembre de 2026'],
             [$val('Cargo', 2), $val('Sede', 2), $val('Colaborador', 2), $val('N.°', 2), $val('Día', 2)]);
-        $this->assertSame(['08:15', '13:00', '14:20', '18:00'], [$val('Marcación 1', 2), $val('Marcación 2', 2), $val('Marcación 3', 2), $val('Marcación 4', 2)]);
+        $this->assertSame(['08:15', '13:00', '14:20', '18:00'], [$val('INGRESO 1', 2), $val('SALIDA 1', 2), $val('INGRESO 2', 2), $val('SALIDA 2', 2)]);
         $this->assertSame([285, 220, 505, 505 + $thursdayMinutes], [$min('HT 1', 2), $min('HT 2', 2), $min('Total HT', 2), $min('Total por semana', 2)]);
 
         // Jueves sin marcar el refrigerio: M1 y M4, y las horas de la jornada del sistema (descuenta la pausa), no 0
-        $this->assertSame(['08:00', null, null, '17:00'], [$val('Marcación 1', 5), $val('Marcación 2', 5), $val('Marcación 3', 5), $val('Marcación 4', 5)]);
+        $this->assertSame(['08:00', null, null, '17:00'], [$val('INGRESO 1', 5), $val('SALIDA 1', 5), $val('INGRESO 2', 5), $val('SALIDA 2', 5)]);
         $this->assertSame(480, $thursdayMinutes);
         $this->assertSame([480, 480], [$min('HT 1', 5), $min('Total HT', 5)]);
         $this->assertStringContainsString('Refrigerio sin marcar', (string) $val('Observación', 5));
@@ -147,9 +147,9 @@ class TareoReportTest extends TestCase
 
         // Martes sin marcación: falta; miércoles feriado; sábado y domingo: descanso (todos los días salen)
         $this->assertSame('martes, 3 de noviembre de 2026', $val('Día', 3));
-        $this->assertSame('FALTÓ', $val('Marcación 1', 3), 'etiquetas oficiales del estado del día (lang/es/attendance.php)');
-        $this->assertSame('FERIADO', $val('Marcación 1', 4));
-        $this->assertSame('DESCANSO', $val('Marcación 1', 7));
+        $this->assertSame('FALTÓ', $val('INGRESO 1', 3), 'etiquetas oficiales del estado del día (lang/es/attendance.php)');
+        $this->assertSame('FERIADO', $val('INGRESO 1', 4));
+        $this->assertSame('DESCANSO', $val('INGRESO 1', 7));
         $this->assertSame('domingo, 8 de noviembre de 2026', $val('Día', 8));
         $this->assertArrayHasKey('F4:L4', $sheet->getMergeCells());
 

@@ -26,7 +26,8 @@ class TareoExporter
 
     public const HEADERS = [
         'Cargo', 'Sede', 'Colaborador', 'N.°', 'Día',
-        'Marcación 1', 'Marcación 2', 'HT 1', 'Marcación 3', 'Marcación 4', 'HT 2', 'Total HT', 'Total por semana',
+        // Las 4 marcaciones del colaborador, con los nombres del Excel de Contabilidad (30/11/2026)
+        'INGRESO 1', 'SALIDA 1', 'HT 1', 'INGRESO 2', 'SALIDA 2', 'HT 2', 'Total HT', 'Total por semana',
         'Hora ingreso 1', 'Tardanza 1', 'Hora ingreso 2', 'Tardanza 2', 'Total tardanza', 'Hora salida 1',
         'Horas extra', 'Estado horas extra', 'Total horas extra (aprobadas)', 'Horas que se pagan', 'Observación',
     ];
