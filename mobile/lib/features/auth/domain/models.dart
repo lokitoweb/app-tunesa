@@ -125,6 +125,10 @@ class AppUser {
   /// Sin el dato (servidor anterior o sesión guardada) se asume que sí, como hasta ahora.
   bool get marksAttendance => permissions['can_mark_attendance'] ?? true;
 
+  /// Marca entrada y salida sin selfie, solo GPS (permiso por rol «Marcar entrada y salida sin
+  /// selfie»). Sin el dato (servidor anterior o sesión guardada) se asume que no.
+  bool get canMarkWithoutSelfie => permissions['can_mark_without_selfie'] == true;
+
   /// Incorporación aprobada por RRHH: recién entonces puede marcar asistencia.
   bool get isOnboarded => onboardingStatus == 'approved';
 

@@ -129,7 +129,7 @@ class AttendanceSyncController extends Controller
                     'type'        => ['required', Rule::in(AttendancePunch::TYPES)],
                     'client_uuid' => ['required', 'uuid'],
                     'photo'       => MarksWithTenantSettings::photoRulesFor(
-                        in_array($type, ['clock_in', 'clock_out'], true) && $settings->selfie_required
+                        in_array($type, ['clock_in', 'clock_out'], true) && $settings->selfieRequiredFor($employee)
                     ),
                 ] + MarksWithTenantSettings::integrityRules(),
                 [

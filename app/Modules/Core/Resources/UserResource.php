@@ -54,6 +54,8 @@ class UserResource extends JsonResource
                 'attendance.view_team'  => $this->resource->hasPermission('attendance.view_team'),
                 // Marca asistencia (por defecto todos menos Gerencia; Configuración › Roles y permisos)
                 'can_mark_attendance'   => $this->resource->clocks(),
+                // Entrada y salida sin selfie, solo GPS (Roles y permisos: «Marcar entrada y salida sin selfie»)
+                'can_mark_without_selfie' => $this->resource->hasPermission('attendance.mark_without_selfie'),
                 // Firma APP: apoderado designado que autoriza órdenes de pago
                 'can_authorize_payments' => $this->tenant_id && \App\Modules\Finance\Models\Signatory::canAuthorize($this->resource),
             ],

@@ -315,7 +315,7 @@ class AttendanceService
             $reasons[] = AttendancePunch::REASON_OUTSIDE_SCHEDULE;
         }
 
-        $reasons = $this->faceReasons($data, $c['settings'], $reasons);
+        $reasons = $this->faceReasons($data, $c['settings'], $reasons, $employee);
 
         $lateMinutes = $this->calculateLateMinutes($shift, $today, $c['tenant']->timezone, $at);
 
@@ -498,7 +498,7 @@ class AttendanceService
             $reasons[] = AttendancePunch::REASON_OUTSIDE_SCHEDULE;
         }
 
-        $reasons = $this->faceReasons($data, $c['settings'], $reasons);
+        $reasons = $this->faceReasons($data, $c['settings'], $reasons, $employee);
 
         // Horas trabajadas (proporcionales a lo marcado). El descanso fijo del turno se
         // descuenta aunque no se marque; con "Refrigerio pagado" no se descuenta nada.
@@ -700,9 +700,10 @@ class AttendanceService
     }
 
     /** Rostro exigido pero la app no informó el resultado → FACE_UNVERIFIED (no se rechaza) */
-    private function faceReasons(PunchData $data, TenantSetting $settings, array $reasons): array
+    private function faceReasons(PunchData $data, TenantSetting $settings, array $reasons, ?User $employee = null): array
     {
-        $selfieInPlay = $data->photo !== null || $settings->selfie_required;
+        // Sin selfie por su rol (attendance.mark_without_selfie) no hay rostro que verificar
+        $selfieInPlay = $data->photo !== null || $settings->selfieRequiredFor($employee);
 
         if ($settings->face_detection_required && $selfieInPlay && $data->faceDetected === null) {
             $reasons[] = AttendancePunch::REASON_FACE_UNVERIFIED;

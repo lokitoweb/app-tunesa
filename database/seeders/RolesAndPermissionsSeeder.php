@@ -44,6 +44,8 @@ class RolesAndPermissionsSeeder extends Seeder
 
         // Asistencia
         'attendance.mark'        => ['Marcar asistencia (selfie + GPS)', 'attendance'],
+        // Con «Selfie obligatoria al marcar» encendida, este permiso la quita a los roles que lo tengan (el GPS se valida igual)
+        'attendance.mark_without_selfie' => ['Marcar entrada y salida sin selfie (solo GPS)', 'attendance'],
         'attendance.view_own'    => ['Ver mi historial de asistencia', 'attendance'],
         'attendance.view_team'   => ['Ver asistencia de mi equipo', 'attendance'],
         'attendance.view_all'    => ['Ver asistencia de toda la empresa', 'attendance'],
@@ -160,6 +162,7 @@ class RolesAndPermissionsSeeder extends Seeder
                 'users.view', 'branches.view', 'shifts.view', 'shifts.view_own',
                 // Gerencia no marca asistencia (Configuración › Roles y permisos puede activarlo por empresa)
                 'attendance.view_own', 'attendance.view_team', 'attendance.view_all', 'attendance.edit', 'attendance.authorize_offshift', 'attendance.web_punch', 'attendance.trips',
+                'attendance.mark_without_selfie',
                 'dashboard.view', 'reports.view', 'reports.export', 'expirations.view',
                 'leave.request', 'leave.approve_team', 'leave.approve_all',
                 'suppliers.view', 'requisitions.create', 'requisitions.view_all', 'requisitions.approve', 'treasury.view',
@@ -172,7 +175,7 @@ class RolesAndPermissionsSeeder extends Seeder
             'Boletas de pago, cruce con planilla y reportes de horas, tardanzas y horas extra.',
             [
                 'users.view', 'branches.view', 'attendance.view_all',
-                'attendance.mark', 'attendance.web_punch', 'attendance.view_own', 'shifts.view_own',
+                'attendance.mark', 'attendance.web_punch', 'attendance.mark_without_selfie', 'attendance.view_own', 'shifts.view_own',
                 'dashboard.view', 'reports.view', 'reports.export',
                 'payslips.manage', 'payroll.export',
                 ...self::FINANCE, 'company.document_code', 'fleet.manage', 'inventory.manage', 'fuel.manage', 'payroll.payments',
@@ -185,7 +188,7 @@ class RolesAndPermissionsSeeder extends Seeder
             'Supervisa la asistencia y solicitudes de su equipo.',
             [
                 'users.view', 'branches.view', 'shifts.view', 'shifts.view_own', 'shifts.program', 'shifts.program_own',
-                'attendance.mark', 'attendance.web_punch', 'attendance.view_own', 'attendance.view_team', 'attendance.edit', 'attendance.authorize_offshift', 'attendance.trips',
+                'attendance.mark', 'attendance.web_punch', 'attendance.mark_without_selfie', 'attendance.view_own', 'attendance.view_team', 'attendance.edit', 'attendance.authorize_offshift', 'attendance.trips',
                 'dashboard.view', 'reports.view',
                 'leave.request', 'leave.approve_team',
                 'payslips.view_own', 'profile.manage_own', 'training.view_own',

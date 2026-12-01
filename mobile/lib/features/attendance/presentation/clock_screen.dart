@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../auth/presentation/auth_controller.dart';
 import '../../onboarding/presentation/onboarding_providers.dart';
 import '../../../core/config/app_config.dart';
 import '../../../core/config/app_config_controller.dart';
@@ -165,10 +166,14 @@ class _ClockScreenState extends ConsumerState<ClockScreen> {
     if (askLeave == true) router?.push('/requests/new?type=permission');
   }
 
-  bool get _needsSelfie =>widget.action.requiresSelfie && _mobile.selfieRequired;
+  /// La empresa usa selfie y el rol de la persona no tiene «Marcar entrada y salida sin selfie».
+  bool get _companySelfie =>
+      _mobile.selfieRequired && !(ref.read(authControllerProvider).user?.canMarkWithoutSelfie ?? false);
+
+  bool get _needsSelfie => widget.action.requiresSelfie && _companySelfie;
 
   /// Descansos: selfie opcional (si la empresa usa selfie).
-  bool get _optionalSelfie => !widget.action.requiresSelfie && _mobile.selfieRequired;
+  bool get _optionalSelfie => !widget.action.requiresSelfie && _companySelfie;
 
   @override
   void initState() {
@@ -183,7 +188,7 @@ class _ClockScreenState extends ConsumerState<ClockScreen> {
   /// Primera marcación: aviso de ubicación y cámara antes de pedir los permisos.
   Future<void> _discloseThenLocate() async {
     if (!mounted) return;
-    final ok = await PunchDisclosure.ensureAccepted(context, ref.read(sharedPreferencesProvider), selfie: _mobile.selfieRequired);
+    final ok = await PunchDisclosure.ensureAccepted(context, ref.read(sharedPreferencesProvider), selfie: _companySelfie);
     if (!mounted) return;
     if (ok) return _locate();
     final navigator = Navigator.of(context);
@@ -492,8 +497,10 @@ class _ClockScreenState extends ConsumerState<ClockScreen> {
     final sync = ref.watch(offlineSyncProvider);
     final drift = ref.watch(todayStatusProvider).value?.driftBeyond(mobile.maxTimeDriftSeconds);
     final branches = ref.watch(myBranchesProvider);
-    final needsSelfie = widget.action.requiresSelfie && mobile.selfieRequired;
-    final optionalSelfie = !widget.action.requiresSelfie && mobile.selfieRequired;
+    final withoutSelfie = ref.watch(authControllerProvider.select((s) => s.user?.canMarkWithoutSelfie ?? false));
+    final companySelfie = mobile.selfieRequired && !withoutSelfie;
+    final needsSelfie = widget.action.requiresSelfie && companySelfie;
+    final optionalSelfie = !widget.action.requiresSelfie && companySelfie;
     final usesSelfie = needsSelfie || optionalSelfie;
     final hasShot = _selfie != null;
     final fix = _shotFix ?? _preview;

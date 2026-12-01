@@ -746,6 +746,15 @@ class TenantSetting extends Model
         ];
     }
 
+    /**
+     * ¿Esta persona debe tomarse selfie en la entrada y la salida? La empresa la exige
+     * (selfie_required) salvo a los roles con «Marcar entrada y salida sin selfie» (Roles y permisos).
+     */
+    public function selfieRequiredFor(?\App\Modules\Core\Models\User $user): bool
+    {
+        return (bool) $this->selfie_required && ! $user?->hasPermission('attendance.mark_without_selfie');
+    }
+
     public function mobile(): array
     {
         return [

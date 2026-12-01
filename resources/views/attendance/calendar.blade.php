@@ -1050,9 +1050,12 @@ button.cal-cell-token { cursor: pointer; outline: none; background: transparent;
             <p class="page-subtitle">Asistencias, faltas y tardanzas por colaborador, del mes o del periodo que elijas.</p>
         </div>
         <div class="page-actions">
-            <a href="{{ route('attendance.calendar.excel', $filters->toQuery()) }}" class="btn btn-light border" title="Descargar el reporte mensual en Excel">
-                <i class="bi bi-file-earmark-spreadsheet me-1"></i>Exportar a Excel
-            </a>
+            {{-- Solo con «Exportar reportes» (Roles y permisos): la empresa decide a qué roles se lo da --}}
+            @can('reports.export')
+                <a href="{{ route('attendance.calendar.excel', $filters->toQuery()) }}" class="btn btn-light border" title="Descargar el reporte mensual en Excel">
+                    <i class="bi bi-file-earmark-spreadsheet me-1"></i>Exportar a Excel
+                </a>
+            @endcan
         </div>
     </header>
 

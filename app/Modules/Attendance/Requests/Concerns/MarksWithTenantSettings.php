@@ -20,10 +20,10 @@ trait MarksWithTenantSettings
         return $this->effectiveSettings ??= TenantSetting::forTenant(app(TenantContext::class)->getOrNull());
     }
 
-    /** Selfie obligatoria solo si la empresa la exige (selfie_required) */
+    /** Selfie obligatoria solo si la empresa la exige y el rol no tiene «Marcar entrada y salida sin selfie» */
     protected function photoRules(): array
     {
-        return self::photoRulesFor($this->tenantSettings()->selfie_required);
+        return self::photoRulesFor($this->tenantSettings()->selfieRequiredFor($this->user()));
     }
 
     public static function photoRulesFor(bool $required): array
