@@ -145,7 +145,7 @@ class ManualAttendanceEdit
                     'break_start_at'     => $bs->format('Y-m-d H:i:s'),
                     'break_end_at'       => $be->format('Y-m-d H:i:s'),
                     'break_minutes'      => (int) $bs->diffInMinutes($be),
-                    'break_late_minutes' => $this->attendance->calculateBreakLateMinutes($shift, $date, $tz, $be),
+                    'break_late_minutes' => $this->attendance->calculateBreakLateMinutes($shift, $date, $tz, $be, $bs),
                 ]);
             } elseif ($keepBreak) {
                 $values['break_start_at'] = $keepBreak->format('Y-m-d H:i:s');

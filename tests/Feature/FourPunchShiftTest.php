@@ -263,6 +263,28 @@ class FourPunchShiftTest extends TestCase
         $this->assertSame(0, $late());
     }
 
+    /** Sale tarde al refrigerio (13:15): no puede volver antes de 14:15, así que volver a esa hora no es tardanza */
+    public function test_t3b_late_break_start_moves_the_expected_return(): void
+    {
+        $this->assign(['break_start_time' => '13:00', 'break_end_time' => '14:00']);
+        $att = $this->day('08:00', '13:15', '14:15', '17:00');
+        $this->assertSame(0, $att->break_late_minutes);
+
+        // Se pasa de su hora completa: cuenta solo lo que excede (14:25 − 14:15)
+        $svc  = app(\App\Modules\Attendance\Services\AttendanceService::class);
+        $at   = fn (string $hm) => Carbon::parse("2026-11-02 {$hm}:00", 'America/Lima');
+        $late = fn (string $start, string $end) => $svc->calculateBreakLateMinutes(Shift::sole(), '2026-11-02', 'America/Lima', $at($end), $at($start));
+        $this->assertSame(10, $late('13:15', '14:25'));
+        // Salió a tiempo o antes: rige la hora del horario, como siempre
+        $this->assertSame(20, $late('13:00', '14:20'));
+        $this->assertSame(10, $late('12:50', '14:10'));
+
+        // La corrección manual y el recálculo usan la misma regla
+        $att->update(['break_late_minutes' => 99]);
+        $svc->refreshDay($att->fresh());
+        $this->assertSame(0, (int) $att->fresh()->break_late_minutes);
+    }
+
     /** T4: horario de 2 marcaciones (sábado sin refrigerio) sigue funcionando sin pedir refrigerio */
     public function test_t4_two_punch_shift_does_not_ask_for_lunch(): void
     {

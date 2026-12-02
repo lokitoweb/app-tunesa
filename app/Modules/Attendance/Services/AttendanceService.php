@@ -464,7 +464,7 @@ class AttendanceService
             'break_end_latitude'  => $data->latitude,
             'break_end_longitude' => $data->longitude,
             'break_minutes'       => $breakMinutes,
-            'break_late_minutes'  => $this->calculateBreakLateMinutes($attendance->shift, $attendance->work_date->toDateString(), $c['tenant']->timezone, $at),
+            'break_late_minutes'  => $this->calculateBreakLateMinutes($attendance->shift, $attendance->work_date->toDateString(), $c['tenant']->timezone, $at, $breakStart),
             'clock_in_meta'       => $this->withBreakMeta($attendance, 'end', $data, $at, $geo),
         ]);
 
@@ -1180,8 +1180,10 @@ class AttendanceService
      * QA3-04: retorno tardío del refrigerio, con la misma regla que la tardanza de entrada:
      * pasada la tolerancia del turno se cuentan todos los minutos desde la hora de retorno.
      * Solo en horarios de 4 marcaciones (con hora fija de retorno).
+     * Si salió al refrigerio después de la hora del horario, su retorno se corre lo mismo: el sistema
+     * no le deja marcar el fin antes de cumplir el refrigerio, así que no se le cuenta tardanza por eso.
      */
-    public function calculateBreakLateMinutes(?Shift $shift, string $date, string $timezone, Carbon $returnedAt): int
+    public function calculateBreakLateMinutes(?Shift $shift, string $date, string $timezone, Carbon $returnedAt, ?Carbon $breakStartedAt = null): int
     {
         $shift = $shift?->forDate($date);
         if (! $shift?->hasBreakWindow()) {
@@ -1192,6 +1194,10 @@ class AttendanceService
         // Turno nocturno: el retorno puede caer al día siguiente de la entrada
         if (substr((string) $shift->break_end_time, 0, 5) < substr((string) $shift->start_time, 0, 5)) {
             $scheduledReturn->addDay();
+        }
+        $ownReturn = $breakStartedAt?->copy()->addMinutes(self::minimumBreakMinutes($shift, null));
+        if ($ownReturn?->greaterThan($scheduledReturn)) {
+            $scheduledReturn = $ownReturn;
         }
 
         // La tolerancia del horario es solo para la entrada; el retorno tiene la suya (0 por defecto)
@@ -1282,10 +1288,10 @@ class AttendanceService
     }
 
     /** Duración del refrigerio: la del turno (o su ventana fija); sin turno, la de la empresa */
-    public static function minimumBreakMinutes(?Shift $shift, TenantSetting $settings): int
+    public static function minimumBreakMinutes(?Shift $shift, ?TenantSetting $settings): int
     {
         if (! $shift) {
-            return max(0, (int) $settings->lunch_minutes);
+            return max(0, (int) $settings?->lunch_minutes);
         }
         if ((int) $shift->break_duration_minutes > 0) {
             return (int) $shift->break_duration_minutes;
@@ -1403,7 +1409,8 @@ class AttendanceService
 
         $values = ['shift_id' => $shift?->id, 'late_minutes' => $late];
         if ($attendance->break_end_at) {
-            $values['break_late_minutes'] = $this->calculateBreakLateMinutes($shift, $date, $tz, $this->localTime($attendance->break_end_at));
+            $values['break_late_minutes'] = $this->calculateBreakLateMinutes($shift, $date, $tz, $this->localTime($attendance->break_end_at),
+                $attendance->break_start_at ? $this->localTime($attendance->break_start_at) : null);
         }
         // Solo estados calculados: una falta justificada, vacaciones u otro estado puesto por RR. HH. se respeta
         $worked = in_array($attendance->status, ['present', 'late', 'half_day'], true);
