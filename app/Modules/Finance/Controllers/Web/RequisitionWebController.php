@@ -9,6 +9,7 @@ use App\Modules\Core\Models\User;
 use App\Modules\Core\Rules\SafeUpload;
 use App\Modules\Core\Support\PrivateFile;
 use App\Modules\Finance\Models\Vehicle;
+use App\Modules\Finance\Notifications\RequisitionPending;
 use App\Modules\Finance\Notifications\RequisitionReviewed;
 use App\Modules\Finance\Notifications\SupplierDocument;
 use App\Modules\Finance\Services\FinanceDocumentPdf;
@@ -23,6 +24,7 @@ use App\Modules\Finance\Models\PaymentInstallment;
 use App\Modules\Finance\Models\Product;
 use App\Modules\Finance\Models\Quotation;
 use App\Modules\Finance\Models\Requisition;
+use App\Modules\Finance\Models\Signatory;
 use App\Modules\Finance\Models\Supplier;
 use App\Modules\Finance\Models\SupplierBankAccount;
 use Illuminate\Database\Eloquent\Builder;
@@ -59,7 +61,7 @@ class RequisitionWebController extends Controller
             ->when($from, fn ($q) => $q->whereDate('requested_at', '>=', $from))
             ->when($to, fn ($q) => $q->whereDate('requested_at', '<=', $to))
             ->when($search !== '', fn ($q) => $q->where(fn ($w) => $w->where('detail', 'like', "%{$search}%")
-                ->orWhere('requested_by', 'like', "%{$search}%")->orWhere('area', 'like', "%{$search}%")
+                ->orWhere('requested_by', 'like', "%{$search}%")->orWhere('area', 'like', "%{$search}%")->orWhere('position', 'like', "%{$search}%")
                 ->orWhere('purchase_order_number', 'like', "%{$search}%")->orWhere('service_order_number', 'like', "%{$search}%")
                 ->orWhere('code', 'like', "%{$search}%")
                 ->when(ctype_digit($search), fn ($n) => $n->orWhere('number', (int) $search))))
@@ -70,7 +72,7 @@ class RequisitionWebController extends Controller
                 'code'           => $r->code(),
                 'requested_at'   => $r->requested_at?->format('d/m/Y'),
                 'requested_by'   => $r->requested_by ?: $r->user?->full_name,
-                'area'           => $r->area,
+                'position'       => $r->position ?: $r->area,
                 'detail'         => $r->detail,
                 'classification' => $r->classification,
                 'stage'          => $r->stage,
@@ -126,8 +128,9 @@ class RequisitionWebController extends Controller
         return $this->form(new Requisition([
             'requested_at' => now(tenant_timezone()),
             'requested_by' => $user->full_name,
+            'requester_id' => $user->tenant_id ? $user->id : null,
             'email'        => $user->email,
-            'area'         => $user->department?->name,
+            'agency'       => ($user->primaryBranch()->first() ?? $user->assignedBranch)?->name,
             'priority'     => 'NORMAL',
         ]));
     }
@@ -142,9 +145,10 @@ class RequisitionWebController extends Controller
             // agencia) o, si no se eligió una sede del maestro, la de la sede de quien solicita (o su código)
             $branch = (filled($data['agency'] ?? null) ? Branch::where('name', $data['agency'])->first() : null)
                 ?? $request->user()->primaryBranch()->first() ?? $request->user()->assignedBranch;
-            $series = DocumentSequence::seriesFrom($branch?->document_series ?: $branch?->code);
+            $tenant = app(TenantContext::class)->get();
+            $series = DocumentSequence::seriesFor($branch, $tenant);
             $year = (int) now()->year;
-            [$number, $code] = DocumentSequence::next(app(TenantContext::class)->get(), 'RQ', $series, $year);
+            [$number, $code] = DocumentSequence::next($tenant, 'RQ', $series, $year);
             $requisition = Requisition::create($this->header($data) + [
                 'series' => $series, 'number' => $number, 'code' => $code, 'year' => $year,
                 'stage' => 'requested', 'user_id' => $request->user()->id,
@@ -154,8 +158,9 @@ class RequisitionWebController extends Controller
             return $requisition;
         });
         $this->audit->log('requisition.created', $requisition, ['code' => $requisition->code()]);
-        // sisgere: "SU REQUERIMIENTO HA SIDO INGRESADO - LOGISTICA" a quien lo registra
-        rescue(fn () => $request->user()->notify(new RequisitionReviewed($requisition)), report: true);
+        // sisgere: "SU REQUERIMIENTO HA SIDO INGRESADO - LOGISTICA" a quien lo registra y al colaborador que lo pide
+        $this->notifyEach($requisition->interested(), new RequisitionReviewed($requisition));
+        $this->notifyEach($requisition->reviewersToNotify(), new RequisitionPending($requisition));
 
         return redirect()->route('requisitions.show', $requisition->id)->with('success', "Requerimiento {$requisition->code()} registrado.");
     }
@@ -168,7 +173,7 @@ class RequisitionWebController extends Controller
 
         return Inertia::render('Finance/Pages/Requisitions/Show', [
             'requisition' => [
-                ...$r->only(['id', 'detail', 'area', 'requested_by', 'email', 'plate', 'km', 'agency', 'site', 'delivery_place',
+                ...$r->only(['id', 'detail', 'area', 'position', 'requested_by', 'email', 'plate', 'km', 'agency', 'site', 'delivery_place',
                     'classification', 'stage', 'priority', 'notes', 'reviewed_by', 'payment_terms', 'payment_method', 'payment_origin',
                     'currency', 'amount', 'installments', 'purchase_order_number', 'service_order_number', 'is_express', 'is_direct_payment', 'amount_payable', 'discount_amount', 'delivery_mode', 'quote_payment_terms', 'quote_notes', 'cash_flow_concept']),
                 'quote_requests' => $r->quoteRequests()->with('supplier:id,name,ruc,email')->orderBy('id')->get()->map(fn ($q) => [
@@ -183,8 +188,9 @@ class RequisitionWebController extends Controller
                 'ordered_at'   => $r->ordered_at?->timezone(tenant_timezone())->format('d/m/Y H:i'),
                 'is_open'      => $r->isOpen(),
                 'has_attachment' => filled($r->attachments['request'] ?? null),
-                // Req Aprobado por (sisgere ComboBox7: el aprobador de cada empresa): los apoderados activos de la empresa
-                'approvers'    => \App\Modules\Finance\Models\Signatory::where('is_active', true)->with('user:id,first_name,last_name')->get()
+                // Req Aprobado por (sisgere ComboBox7: el aprobador de cada empresa): los designados para validar o, sin ellos, los apoderados activos
+                'approvers'    => Signatory::where('is_active', true)->where('tenant_id', $r->tenant_id)->with('user:id,first_name,last_name')->get()
+                    ->pipe(fn ($all) => $all->contains('can_approve', true) ? $all->where('can_approve', true) : $all)
                     ->map(fn ($s) => trim(($s->user?->full_name ?? '') . ($s->position ? " · {$s->position}" : '')))->filter()->values(),
                 'is_mine'      => $r->user_id === $user->id,
                 'supplier'     => $r->supplier?->only(['id', 'name', 'ruc']),
@@ -256,7 +262,7 @@ class RequisitionWebController extends Controller
     public function update(Request $request, int $id): RedirectResponse
     {
         $r = $this->editable($request, $id);
-        $data = $this->validated($request);
+        $data = $this->validated($request, $r);
 
         DB::transaction(function () use ($r, $data) {
             $r->update($this->header($data));
@@ -286,7 +292,7 @@ class RequisitionWebController extends Controller
         ]);
         $this->audit->log("requisition.{$data['decision']}", $r, ['code' => $r->code(), 'notes' => $data['notes'] ?? null]);
         // ACEPTADO / RECHAZADO a quien lo pidió (aviso + correo por el SMTP de la empresa); un fallo de correo no revierte la revisión
-        rescue(fn () => $r->user?->notify(new RequisitionReviewed($r)), report: true);
+        $this->notifyEach($r->interested(), new RequisitionReviewed($r));
 
         return back()->with('success', $data['decision'] === 'approved' ? 'Requerimiento aprobado: ya se puede cotizar.' : 'Requerimiento rechazado.');
     }
@@ -335,8 +341,8 @@ class RequisitionWebController extends Controller
         // Express: un solo proveedor, en soles y por debajo del tope (sin cuadro comparativo)
         if ($r->is_express) {
             abort_if($r->quotations()->exists(), 422, 'El requerimiento Express se ordena con un solo proveedor.');
-            if ($data['currency'] !== 'PEN' || (float) $data['amount'] >= Requisition::EXPRESS_LIMIT) {
-                throw ValidationException::withMessages(['amount' => 'El Express es un gasto menor a S/ ' . Requisition::EXPRESS_LIMIT . ' en soles.']);
+            if ($data['currency'] !== 'PEN' || (float) $data['amount'] >= Requisition::expressLimit($r->tenant)) {
+                throw ValidationException::withMessages(['amount' => 'El Express es un gasto menor a S/ ' . Requisition::expressLimit($r->tenant) . ' en soles.']);
             }
         }
 
@@ -756,23 +762,38 @@ class RequisitionWebController extends Controller
         // Los pagos de RRHH (sueldos) no se listan aquí: tienen su pantalla. La jefatura inmediata ve además los Express de su equipo
         return Requisition::query()->whereNull('payroll_concept')->unless(
             $user->hasPermission('requisitions.view_all') || $user->hasPermission('requisitions.approve') || $user->hasPermission('purchasing.manage'),
-            fn ($q) => $q->where(fn ($w) => $w->where('user_id', $user->id)
+            fn ($q) => $q->where(fn ($w) => $w->where('user_id', $user->id)->orWhere('requester_id', $user->id)
                 ->orWhere(fn ($e) => $e->where('is_express', true)->whereIn('user_id', User::supervisedBy($user)->select('users.id')))),
         );
     }
 
     /**
-     * Quién valida: gerencia (requisitions.approve). El Express (< S/ 600) lo valida la jefatura
-     * inmediata (supervisor de la sede de quien solicita) o contabilidad, nunca quien lo pidió.
+     * Quién valida: las personas designadas en Apoderados y firmas o, si no hay, quien tenga
+     * requisitions.approve. El Express (bajo el tope) lo valida la jefatura inmediata (supervisor de la
+     * sede de quien solicita) o quien tenga el permiso. Nadie valida lo que registró o pidió.
      */
     private function canReview(Requisition $r, User $user): bool
     {
-        if (! $r->is_express) {
-            return $user->hasPermission('requisitions.approve');
+        if ($r->belongsToUser($user)) {
+            return false;
         }
+        if ($r->is_express) {
+            return $user->hasPermission('requisitions.approve') || User::supervisedBy($user)->whereKey($r->user_id)->exists();
+        }
+        if (! $user->hasPermission('requisitions.approve')) {
+            return false;
+        }
+        $designated = $r->designatedReviewers();
 
-        return $r->user_id !== $user->id && ($user->hasPermission('requisitions.approve')
-            || User::supervisedBy($user)->whereKey($r->user_id)->exists());
+        return $designated->isEmpty() || $designated->contains('id', $user->id);
+    }
+
+    /** Un fallo de correo con una persona no revierte lo guardado ni deja sin aviso a las demás */
+    private function notifyEach(iterable $people, RequisitionReviewed $notification): void
+    {
+        foreach ($people as $person) {
+            rescue(fn () => $person->notify(clone $notification), report: true);
+        }
     }
 
     private function editable(Request $request, int $id): Requisition
@@ -784,19 +805,35 @@ class RequisitionWebController extends Controller
         return $r;
     }
 
-    private function validated(Request $request): array
+    /** Agencias que se pueden elegir: las activas; al editar, la suya (su número ya lleva esa serie) */
+    private function agencies(?Requisition $r): array
     {
-        return $request->validate([
+        return filled($r?->agency) ? [$r->agency] : Branch::where('is_active', true)->where('tenant_id', current_tenant_id_or_null())->pluck('name')->all();
+    }
+
+    private function validated(Request $request, ?Requisition $r = null): array
+    {
+        $limit = Requisition::expressLimit(app(TenantContext::class)->getOrNull());
+        $agencies = $this->agencies($r);
+        // Con sedes registradas la agencia es obligatoria: de ella salen el número y el lugar de entrega
+        $data = $request->validate([
             'requested_at'          => ['required', 'date'],
             'detail'                => ['required', 'string', 'max:1000'],
-            'area'                  => ['required', 'string', 'max:50'], // sisgere: "seleccione el area que solicita"
-            'requested_by'          => ['required', 'string', 'max:50'],
+            // Colaborador de la empresa: de su legajo salen nombre, cargo y área. Sin él (migrados), nombre y área escritos
+            'requester_id'          => ['nullable', 'integer', function ($attribute, $value, $fail) use ($request, $r) {
+                if (! in_array((int) $value, [$request->user()->id, $r?->requester_id], true)
+                    && ! User::withoutGlobalScopes()->whereNull('deleted_at')->where('tenant_id', current_tenant_id_or_null())->where('status', 'active')->whereKey($value)->exists()) {
+                    $fail('Elige un colaborador activo de la empresa.');
+                }
+            }],
+            'area'                  => ['nullable', 'required_without:requester_id', 'string', 'max:50'],
+            'requested_by'          => ['nullable', 'required_without:requester_id', 'string', 'max:50'],
             'email'                 => ['nullable', 'email', 'max:100'],
             'classification'        => ['required', Rule::in(Requisition::CLASSIFICATIONS)],
             'priority'              => ['required', Rule::in(Requisition::PRIORITIES)],
             'plate'                 => ['nullable', 'string', 'max:50'],
             'km'                    => ['nullable', 'string', 'max:50'],
-            'agency'                => ['nullable', 'string', 'max:100'],
+            'agency'                => [$agencies ? 'required' : 'nullable', 'string', 'max:100', ...($agencies ? [Rule::in($agencies)] : [])],
             'site'                  => ['nullable', 'string', 'max:100'],
             'delivery_place'        => ['nullable', 'string', 'max:100'],
             'items'                 => ['required', 'array', 'min:1', 'max:100'],
@@ -806,14 +843,27 @@ class RequisitionWebController extends Controller
             'items.*.justification' => ['nullable', 'string', 'max:100'],
             'vehicle_id'            => ['nullable', Rule::exists('vehicles', 'id')->where('tenant_id', current_tenant_id_or_null())->whereNull('deleted_at')],
             'is_express'            => ['boolean'],
-            'amount'                => ['nullable', 'required_if:is_express,true,1', 'numeric', 'min:0.01', 'lt:' . Requisition::EXPRESS_LIMIT],
+            'amount'                => ['nullable', 'required_if:is_express,true,1', 'numeric', 'min:0.01', 'lt:' . $limit],
         ], self::MESSAGES + [
             'amount.required_if' => 'Indica el monto estimado del gasto.',
-            'amount.lt'          => 'El Express es para gastos menores a S/ ' . Requisition::EXPRESS_LIMIT . '; usa un requerimiento normal.',
+            'amount.lt'          => "El Express es para gastos menores a S/ {$limit}; usa un requerimiento normal.",
+            'area.required_without'         => 'Elige el colaborador que lo pide.',
+            'requested_by.required_without' => 'Elige el colaborador que lo pide.',
+            'agency.required'    => 'Elige la agencia.',
+            'agency.in'          => filled($r?->agency) ? 'La agencia no se cambia: el número ya lleva su serie.' : 'Elige una agencia de la lista.',
         ] + ['items.required' => 'Agrega al menos un producto.', 'items.min' => 'Agrega al menos un producto.'], [
             'requested_at' => 'la fecha', 'detail' => 'la glosa', 'requested_by' => 'el colaborador', 'area' => 'el área', 'classification' => 'la clasificación',
             'priority' => 'la prioridad', 'items.*.product' => 'el producto', 'items.*.quantity' => 'la cantidad',
         ]);
+        if ($person = empty($data['requester_id']) ? null : User::withoutGlobalScopes()->find($data['requester_id'])) {
+            $department = $person->department()->withoutGlobalScopes()->value('name');
+            $data = [
+                'requested_by' => mb_substr($person->full_name, 0, 50), 'position' => $person->position ? mb_substr($person->position, 0, 100) : null,
+                'area' => mb_substr((string) ($department ?: $person->position), 0, 50) ?: null,
+            ] + $data;
+        }
+
+        return $data;
     }
 
     private function header(array $data): array
@@ -848,7 +898,7 @@ class RequisitionWebController extends Controller
     {
         return Inertia::render('Finance/Pages/Requisitions/Form', [
             'requisition' => [
-                ...$r->only(['id', 'detail', 'area', 'requested_by', 'email', 'classification', 'priority', 'plate', 'km', 'agency', 'site', 'delivery_place', 'is_express', 'amount', 'vehicle_id']),
+                ...$r->only(['id', 'detail', 'area', 'position', 'requested_by', 'requester_id', 'email', 'classification', 'priority', 'plate', 'km', 'agency', 'site', 'delivery_place', 'is_express', 'amount', 'vehicle_id']),
                 'code'         => $r->exists ? $r->code() : null,
                 'requested_at' => ($r->requested_at ?? now())->format('Y-m-d'),
                 'items'        => $r->exists
@@ -863,13 +913,13 @@ class RequisitionWebController extends Controller
             'branches' => Branch::where('is_active', true)->orderBy('name')->get(['name', 'address', 'code', 'document_series'])
                 ->map(fn (Branch $b) => ['name' => $b->name, 'address' => $b->address, 'next_code' => $this->nextCode($b)]),
             'next_code' => $this->nextCode(request()->user()->primaryBranch()->first() ?? request()->user()->assignedBranch),
-            // Colaborador (sisgere MOSTRAR_colaborador): personal activo de la empresa; al elegir uno se llena su correo
+            // Colaborador (sisgere MOSTRAR_colaborador): personal activo de la empresa con sus agencias; al elegir uno se
+            // llenan correo y cargo. Quien registra siempre está (gerencia de otra empresa del grupo con acceso a esta)
             'collaborators' => User::where('tenant_id', current_tenant_id_or_null())->where('status', 'active')
-                ->orderBy('last_name')->limit(2000)->get(['first_name', 'last_name', 'email'])
-                ->map(fn (User $u) => ['name' => $u->full_name, 'email' => $u->email]),
-            // Área (sisgere cbarea) más los departamentos de la empresa
-            'areas' => collect(config('finance.requisition_areas'))
-                ->merge(\App\Modules\Core\Models\Department::where('is_active', true)->orderBy('name')->pluck('name'))->unique()->values(),
+                ->with(['branches:id,name', 'assignedBranch:id,name'])->orderBy('first_name')->orderBy('last_name')->limit(2000)->get()
+                ->when(request()->user()->tenant_id, fn ($all) => $all->contains('id', request()->user()->id) ? $all : $all->push(request()->user()))
+                ->map(fn (User $u) => ['id' => $u->id, 'name' => $u->full_name, 'email' => $u->email, 'position' => $u->position,
+                    'agencies' => $u->branches->pluck('name')->push($u->assignedBranch?->name)->filter()->unique()->values()])->values(),
         ]);
     }
 
@@ -877,7 +927,7 @@ class RequisitionWebController extends Controller
     {
         $tenant = app(TenantContext::class)->getOrNull();
 
-        return $tenant ? DocumentSequence::peek($tenant, 'RQ', DocumentSequence::seriesFrom($branch?->document_series ?: $branch?->code), (int) now()->year) : null;
+        return $tenant ? DocumentSequence::peek($tenant, 'RQ', DocumentSequence::seriesFor($branch, $tenant), (int) now()->year) : null;
     }
 
     public static function options(): array
@@ -888,7 +938,7 @@ class RequisitionWebController extends Controller
             'payment_terms'   => Requisition::PAYMENT_TERMS,
             'payment_methods' => Requisition::PAYMENT_METHODS,
             'priorities'      => Requisition::PRIORITIES,
-            'express_limit'   => Requisition::EXPRESS_LIMIT,
+            'express_limit'   => Requisition::expressLimit(app(TenantContext::class)->getOrNull()),
             'payment_origins' => Requisition::PAYMENT_ORIGINS,
             'cash_flow_concepts' => config('finance.cash_flow_concepts'),
             'detraction_reasons' => collect(config('finance.detraction_reasons'))->map(fn ($r, $code) => ['code' => (string) $code, 'label' => "{$code} - {$r[0]}", 'percent' => $r[1]])->values(),

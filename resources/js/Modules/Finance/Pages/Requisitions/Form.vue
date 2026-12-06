@@ -12,7 +12,6 @@ const props = defineProps({
     branches: { type: Array, default: () => [] },
     next_code: { type: String, default: null },
     collaborators: { type: Array, default: () => [] },
-    areas: { type: Array, default: () => [] },
 });
 
 const editing = !!props.requisition.id;
@@ -21,6 +20,7 @@ const form = useForm({
     detail: props.requisition.detail || '',
     area: props.requisition.area || '',
     requested_by: props.requisition.requested_by || '',
+    requester_id: props.requisition.requester_id ?? '',
     email: props.requisition.email || '',
     classification: props.requisition.classification || '',
     priority: props.requisition.priority || 'NORMAL',
@@ -71,19 +71,28 @@ function onProduct(item) {
 function onAgency() {
     const branch = props.branches.find((b) => b.name === form.agency);
     if (branch?.address) form.site = form.delivery_place = branch.address;
+    if (!people.value.some((c) => c.id === form.requester_id)) { form.requester_id = ''; form.email = ''; }
 }
+
+// Colaboradores de la agencia elegida; «Ver todos» para quien pide por otra agencia
+const everyone = ref(false);
+const people = computed(() => props.collaborators.filter((c) => everyone.value || !form.agency || c.agencies.includes(form.agency) || (editing && c.id === props.requisition.requester_id)));
+const person = computed(() => props.collaborators.find((c) => c.id === form.requester_id));
+// Migrado del ERP o colaborador que ya no está activo: se conserva el nombre guardado
+const savedName = editing && !props.collaborators.some((c) => c.id === props.requisition.requester_id) ? props.requisition.requested_by : '';
+const position = computed(() => person.value ? person.value.position || 'Sin cargo en su legajo' : (savedName && (props.requisition.position || props.requisition.area)) || '');
+if (!editing && form.agency) onAgency();
 
 // # Requerimiento: al editar, el suyo; al registrar, el que tocará con la serie de la agencia elegida
 const nextCode = computed(() => props.requisition.code || props.branches.find((b) => b.name === form.agency)?.next_code || props.next_code || 'Autogenerado');
 
 // Colaborador del personal de la empresa (sisgere Txtsolx): trae su correo
 function onCollaborator() {
-    const c = props.collaborators.find((x) => x.name === form.requested_by);
-    if (c?.email) form.email = c.email;
+    form.email = person.value?.email || '';
 }
 
 function submit() {
-    form.transform((d) => ({ ...d, vehicle_id: d.vehicle_id || null }));
+    form.transform((d) => ({ ...d, vehicle_id: d.vehicle_id || null, requester_id: d.requester_id || null, requested_by: d.requester_id || savedName ? d.requested_by : '', area: d.requester_id || savedName ? d.area : '' }));
     if (editing) form.put(`/requisitions/${props.requisition.id}`);
     else form.post('/requisitions');
 }
@@ -103,7 +112,7 @@ const err = (k) => form.errors[k];
 
         <form novalidate @submit.prevent="submit">
             <!-- Express: gasto menor, lo valida la jefatura inmediata o contabilidad y va con un solo proveedor -->
-            <div class="card shadow-sm mb-3" :class="{ 'border-warning': form.is_express }">
+            <div v-if="options.express_limit > 0 || form.is_express" class="card shadow-sm mb-3" :class="{ 'border-warning': form.is_express }">
                 <div class="card-body row g-3 align-items-center">
                     <div class="col-md-7">
                         <div class="form-check form-switch mb-0">
@@ -125,22 +134,13 @@ const err = (k) => form.errors[k];
                 <div class="card-header bg-transparent fw-semibold">REQUERIMIENTO</div>
                 <div class="card-body row g-3">
                     <div class="col-sm-6">
-                        <label class="form-label small fw-semibold" for="rq-code">Código</label>
-                        <input id="rq-code" :value="requisition.code || 'Autogenerado'" class="form-control fw-semibold" readonly />
-                    </div>
-                    <div class="col-sm-6">
-                        <label class="form-label small fw-semibold" for="rq-date">Fecha Requerimiento *</label>
-                        <input id="rq-date" v-model="form.requested_at" type="date" class="form-control" :class="{ 'is-invalid': err('requested_at') }" />
-                        <div class="invalid-feedback">{{ err('requested_at') }}</div>
-                    </div>
-                    <div class="col-sm-6">
-                        <label class="form-label small fw-semibold" for="rq-agency">Agencia</label>
-                        <input id="rq-agency" v-model="form.agency" class="form-control" maxlength="100" list="rq-agencies" @change="onAgency" />
-                        <datalist id="rq-agencies"><option v-for="b in branches" :key="b.name" :value="b.name" /></datalist>
-                    </div>
-                    <div class="col-sm-6">
-                        <label class="form-label small fw-semibold" for="rq-site">Sede requerimiento</label>
-                        <input id="rq-site" v-model="form.site" class="form-control" maxlength="100" />
+                        <label class="form-label small fw-semibold" for="rq-agency">Agencia *</label>
+                        <select id="rq-agency" v-model="form.agency" class="form-select" :class="{ 'is-invalid': err('agency') }" :disabled="editing && !!requisition.agency" @change="onAgency">
+                            <option value="" disabled>Elige la agencia…</option>
+                            <option v-if="editing && requisition.agency" :value="requisition.agency">{{ requisition.agency }}</option>
+                            <template v-else><option v-for="b in branches" :key="b.name" :value="b.name">{{ b.name }}</option></template>
+                        </select>
+                        <div class="invalid-feedback">{{ err('agency') }}</div>
                     </div>
                     <div class="col-sm-6">
                         <label class="form-label small fw-semibold" for="rq-number"># Requerimiento</label>
@@ -148,16 +148,29 @@ const err = (k) => form.errors[k];
                         <div v-if="!editing" class="form-text">Se confirma al registrar.</div>
                     </div>
                     <div class="col-sm-6">
-                        <label class="form-label small fw-semibold" for="rq-area">Área *</label>
-                        <input id="rq-area" v-model="form.area" class="form-control" :class="{ 'is-invalid': err('area') }" maxlength="50" list="rq-areas" />
-                        <datalist id="rq-areas"><option v-for="a in areas" :key="a" :value="a" /></datalist>
-                        <div class="invalid-feedback">{{ err('area') }}</div>
+                        <label class="form-label small fw-semibold" for="rq-date">Fecha Requerimiento *</label>
+                        <input id="rq-date" v-model="form.requested_at" type="date" class="form-control" :class="{ 'is-invalid': err('requested_at') }" />
+                        <div class="invalid-feedback">{{ err('requested_at') }}</div>
+                    </div>
+                    <div class="col-sm-6">
+                        <label class="form-label small fw-semibold" for="rq-site">Sede requerimiento</label>
+                        <input id="rq-site" v-model="form.site" class="form-control" maxlength="100" />
                     </div>
                     <div class="col-sm-6">
                         <label class="form-label small fw-semibold" for="rq-by">Colaborador *</label>
-                        <input id="rq-by" v-model="form.requested_by" class="form-control" :class="{ 'is-invalid': err('requested_by') }" maxlength="50" list="rq-collaborators" @change="onCollaborator" />
-                        <datalist id="rq-collaborators"><option v-for="c in collaborators" :key="`${c.name}-${c.email}`" :value="c.name" /></datalist>
-                        <div class="invalid-feedback">{{ err('requested_by') }}</div>
+                        <select id="rq-by" v-model="form.requester_id" class="form-select" :class="{ 'is-invalid': err('requester_id') || err('requested_by') }" :disabled="branches.length > 0 && !form.agency" @change="onCollaborator">
+                            <option value="" :disabled="!savedName">{{ savedName || (branches.length && !form.agency ? 'Primero elige la agencia' : 'Elige al colaborador…') }}</option>
+                            <option v-for="c in people" :key="c.id" :value="c.id">{{ c.name }}</option>
+                        </select>
+                        <div class="invalid-feedback">{{ err('requester_id') || err('requested_by') }}</div>
+                        <div class="form-check mt-1">
+                            <input id="rq-everyone" v-model="everyone" class="form-check-input" type="checkbox" />
+                            <label class="form-check-label small text-body-secondary" for="rq-everyone">Ver colaboradores de todas las agencias</label>
+                        </div>
+                    </div>
+                    <div class="col-sm-6">
+                        <label class="form-label small fw-semibold" for="rq-position">Cargo</label>
+                        <input id="rq-position" :value="position" class="form-control" readonly />
                     </div>
                     <div class="col-sm-6">
                         <label class="form-label small fw-semibold" for="rq-email">Correo</label>

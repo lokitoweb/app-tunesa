@@ -124,6 +124,7 @@ Route::middleware(['auth', 'web.tenant', 'can:fleet.manage'])->prefix('vehicles'
 Route::middleware(['auth', 'web.tenant', 'can:signatories.manage'])->prefix('signatories')->name('signatories.')->group(function () {
     Route::get('/', [SignatoryWebController::class, 'index'])->name('index');
     Route::post('/', [SignatoryWebController::class, 'store'])->name('store');
+    Route::put('/express-limit', [SignatoryWebController::class, 'expressLimit'])->name('express-limit');
     Route::post('/{id}', [SignatoryWebController::class, 'update'])->name('update')->whereNumber('id'); // POST: lleva la firma
     Route::get('/{id}/signature', [SignatoryWebController::class, 'signature'])->name('signature')->whereNumber('id');
 });

@@ -18,13 +18,14 @@ class Signatory extends Model
 
     public const DISK = 'private';
 
-    protected $fillable = ['tenant_id', 'user_id', 'position', 'signature_path', 'can_authorize', 'is_active'];
+    protected $fillable = ['tenant_id', 'user_id', 'position', 'signature_path', 'can_authorize', 'can_approve', 'is_legal_representative', 'is_active'];
 
-    protected $casts = ['can_authorize' => 'boolean', 'is_active' => 'boolean'];
+    protected $casts = ['can_authorize' => 'boolean', 'can_approve' => 'boolean', 'is_legal_representative' => 'boolean', 'is_active' => 'boolean'];
 
+    /** Puede ser de otra empresa del grupo con acceso a esta (Acceso a varias empresas) */
     public function user(): BelongsTo
     {
-        return $this->belongsTo(User::class);
+        return $this->belongsTo(User::class)->withoutGlobalScopes()->whereNull('users.deleted_at');
     }
 
     /** Apoderado activo del usuario en la empresa actual */

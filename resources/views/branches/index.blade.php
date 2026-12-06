@@ -378,7 +378,7 @@
                                 Serie de documentos <span class="text-muted fw-normal">(RQ/OC/OS)</span>
                             </label>
                             <input type="text" id="m_document_series" name="document_series" class="form-control text-uppercase" maxlength="20"
-                                   placeholder="Ej.: 001 (vacío = código interno)"
+                                   placeholder="Ej.: TRUX01 (sin la abreviatura de la empresa)"
                                    style="height: 40px; border-radius: 8px; font-size: 0.85rem;">
                         </div>
 

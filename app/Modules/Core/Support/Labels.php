@@ -68,6 +68,7 @@ final class Labels
         'tenant.activated'                   => ['Empresa reactivada', 'success', 'building-check'],
         'tenant.deleted'                     => ['Empresa dada de baja', 'danger', 'building-x'],
         'tenant.document_code_updated'       => ['Abreviatura de correlativos cambiada', 'primary', 'hash'],
+        'tenant.express_limit_updated'       => ['Tope del Requerimiento Express cambiado', 'warning', 'lightning-charge'],
         'tenant.flag_changed'                => ['Bandera de asistencia cambiada', 'warning', 'flag'],
         'schedule.programmed'                => ['Programación de horarios guardada', 'primary', 'calendar3'],
         'schedule.vacation_registered'       => ['Vacaciones registradas en la programación', 'primary', 'airplane'],

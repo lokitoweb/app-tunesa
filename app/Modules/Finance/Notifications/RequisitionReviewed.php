@@ -45,10 +45,15 @@ class RequisitionReviewed extends AppNotification
 
     public function toMail(object $notifiable): MailMessage
     {
-        return TenantMailer::apply((new MailMessage)
+        $mail = (new MailMessage)
             ->subject("{$this->title()} · {$this->requisition->code()}")
             ->greeting("Hola, {$notifiable->first_name}")
-            ->line($this->body())
-            ->action('Ver requerimiento', route('requisitions.show', $this->requisition->id)), $notifiable);
+            ->line($this->body());
+        // Un colaborador sin acceso a Requerimientos recibe el aviso sin un enlace que no podría abrir
+        if ($notifiable->hasPermission('requisitions.create')) {
+            $mail->action('Ver requerimiento', route('requisitions.show', $this->requisition->id));
+        }
+
+        return TenantMailer::apply($mail, $notifiable);
     }
 }

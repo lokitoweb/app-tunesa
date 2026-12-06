@@ -242,6 +242,11 @@ class BranchWebController extends Controller
     /** El radio (allowed_radius_meters) es la geocerca en metros que usa la marcación */
     private function rules(int $tenantId): array
     {
+        // La serie se guarda sin la abreviatura de la empresa (el correlativo ya la lleva) y en mayúsculas
+        if (is_string($series = request()->input('document_series'))) {
+            request()->merge(['document_series' => strtoupper((string) \App\Modules\Finance\Models\DocumentSequence::withoutCompany($series, Tenant::find($tenantId))) ?: null]);
+        }
+
         return [
             'name'                  => ['required', 'string', 'max:150'],
             'code'                  => ['nullable', 'string', 'max:50'],

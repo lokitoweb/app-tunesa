@@ -215,7 +215,7 @@ function emitOrder() {
                         <span class="badge fs-6" :class="`bg-${stage[1]}-subtle text-${stage[1]}-emphasis`">{{ stage[0] }}</span>
                         <span v-if="requisition.is_express" class="badge fs-6 text-bg-warning" title="Gasto menor: un solo proveedor, valida la jefatura o contabilidad"><i class="bi bi-lightning-charge-fill"></i> Express</span>
                     </h1>
-                    <p class="text-body-secondary small mb-0">{{ requisition.requested_at }} · {{ requisition.requested_by }}<span v-if="requisition.area"> · {{ requisition.area }}</span></p>
+                    <p class="text-body-secondary small mb-0">{{ requisition.requested_at }} · {{ requisition.requested_by }}<span v-if="requisition.position || requisition.area"> · {{ requisition.position || requisition.area }}</span></p>
                 </div>
             </div>
             <div class="d-flex flex-wrap gap-2">
@@ -249,7 +249,7 @@ function emitOrder() {
                     <div class="small fw-semibold mb-1">Req Aprobado por</div>
                     <div v-if="requisition.reviewed_by" class="fw-semibold">{{ requisition.reviewed_by }}</div>
                     <div v-else-if="requisition.approvers.length" class="small">{{ requisition.approvers.join(' / ') }}</div>
-                    <div v-else class="small text-body-secondary">Registra los apoderados de la empresa en Apoderados y firmas.</div>
+                    <div v-else class="small text-body-secondary">Designa quién valida en Apoderados y firmas.</div>
                 </div>
                 <div class="col-md-3">
                     <div class="small fw-semibold mb-1">Fecha Aprobación / Rechazo</div>

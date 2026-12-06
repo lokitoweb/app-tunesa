@@ -98,7 +98,7 @@ const filtered = () => props.filters.search || props.filters.stage || props.filt
             <div class="filter-row">
                 <div class="search-field">
                     <i class="bi bi-search" aria-hidden="true"></i>
-                    <input v-model="search" type="search" class="form-control" placeholder="Buscar por N.º, detalle, área, solicitante u orden" aria-label="Buscar requerimiento" @input="onSearch" />
+                    <input v-model="search" type="search" class="form-control" placeholder="Buscar por N.º, detalle, cargo, solicitante u orden" aria-label="Buscar requerimiento" @input="onSearch" />
                 </div>
                 <div class="range-field" role="group" aria-label="Fecha del requerimiento">
                     <input v-model="from" type="date" class="form-control" aria-label="Desde" title="Desde" @change="go({})" />
@@ -136,7 +136,7 @@ const filtered = () => props.filters.search || props.filters.stage || props.filt
                             </td>
                             <td data-label="Solicita" class="text-nowrap">
                                 <div class="cell-title fw-medium">{{ r.requested_by }}</div>
-                                <div class="cell-sub">{{ r.area }}</div>
+                                <div class="cell-sub">{{ r.position }}</div>
                             </td>
                             <td data-label="Proveedor">
                                 <div class="cell-title fw-medium">{{ r.supplier || '—' }}</div>

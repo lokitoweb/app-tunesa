@@ -148,8 +148,7 @@ class RequisitionFlowTest extends TestCase
         // Listas del formulario (sisgere: Colaborador con su correo, Área, N.º con la serie de la agencia), solo de acme
         $this->actingAs($requester)->get('/requisitions/create')->assertInertia(fn ($p) => $p
             ->where('branches.0.next_code', "RQ-AC-007-000001-{$y}")
-            ->where('collaborators', fn ($c) => collect($c)->pluck('email')->contains('ana@acme.test') && ! collect($c)->pluck('email')->contains('ajeno@other.test'))
-            ->where('areas', fn ($a) => collect($a)->contains('LOG-LOGISTICA')));
+            ->where('collaborators', fn ($c) => collect($c)->pluck('email')->contains('ana@acme.test') && ! collect($c)->pluck('email')->contains('ajeno@other.test')));
         // La vista previa no reserva el número
         $this->actingAs($requester)->get('/requisitions/create');
         $this->post('/requisitions', $this->payload(['agency' => 'AGENCIA CAJABAMBA']))->assertSessionHasNoErrors();
@@ -206,15 +205,15 @@ class RequisitionFlowTest extends TestCase
         $requester = $this->makeUser($acme, 'supervisor');
         $boss = $this->makeUser($acme, 'supervisor');
         $otherBoss = $this->makeUser($acme, 'supervisor');
-        $branch = $this->makeBranch($acme, ['supervisor_id' => $boss->id]);
+        $branch = $this->makeBranch($acme, ['name' => 'AG. CENTRO', 'supervisor_id' => $boss->id]);
         $requester->branches()->attach($branch->id, ['is_primary' => true]);
         $logistics = $this->makeUser($acme, 'logistics');
         $supplier = Supplier::withoutGlobalScopes()->create(['tenant_id' => $acme->id, 'name' => 'Ferretería', 'ruc' => '20222222222']);
 
         // Tope: menor a S/ 600 y con monto
-        $this->actingAs($requester)->post('/requisitions', $this->payload(['is_express' => true]))->assertSessionHasErrors('amount');
-        $this->actingAs($requester)->post('/requisitions', $this->payload(['is_express' => true, 'amount' => 600]))->assertSessionHasErrors('amount');
-        $this->actingAs($requester)->post('/requisitions', $this->payload(['is_express' => true, 'amount' => 450.5]))->assertSessionHasNoErrors();
+        $this->actingAs($requester)->post('/requisitions', $this->payload(['agency' => 'AG. CENTRO', 'is_express' => true]))->assertSessionHasErrors('amount');
+        $this->actingAs($requester)->post('/requisitions', $this->payload(['agency' => 'AG. CENTRO', 'is_express' => true, 'amount' => 600]))->assertSessionHasErrors('amount');
+        $this->actingAs($requester)->post('/requisitions', $this->payload(['agency' => 'AG. CENTRO', 'is_express' => true, 'amount' => 450.5]))->assertSessionHasNoErrors();
         $r = Requisition::withoutGlobalScopes()->sole();
         $this->assertTrue($r->is_express);
         $this->assertSame(['450.50', 'PEN'], [$r->amount, $r->currency]);
@@ -244,7 +243,7 @@ class RequisitionFlowTest extends TestCase
         $this->assertSame(now(tenant_timezone())->toDateString(), $r->paymentInstallments()->sole()->scheduled_for?->toDateString());
 
         // Un requerimiento normal sigue necesitando gerencia o contabilidad
-        $this->actingAs($requester)->post('/requisitions', $this->payload())->assertSessionHasNoErrors();
+        $this->actingAs($requester)->post('/requisitions', $this->payload(['agency' => 'AG. CENTRO']))->assertSessionHasNoErrors();
         $normal = Requisition::withoutGlobalScopes()->where('is_express', false)->sole();
         $this->actingAs($boss)->post("/requisitions/{$normal->id}/review", ['decision' => 'approved'])->assertNotFound();
         $this->actingAs($this->makeUser($acme, 'accountant'))->post("/requisitions/{$normal->id}/review", ['decision' => 'approved'])->assertSessionHasNoErrors();

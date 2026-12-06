@@ -41,7 +41,7 @@ class PayrollPaymentIssuer
         $label = Requisition::PAYROLL_CONCEPTS[$concept];
         $branch = $employee->primaryBranch->first() ?? $employee->assignedBranch;
         // ponytail: un DocumentSequence::next por pago (bloqueo corto); reservar el rango de golpe si planillas de miles tardan
-        $series = DocumentSequence::seriesFrom($branch?->document_series ?: $branch?->code);
+        $series = DocumentSequence::seriesFor($branch, $tenant);
         [$number, $code] = DocumentSequence::next($tenant, 'PL', $series, (int) now()->year);
 
         $r = Requisition::create([

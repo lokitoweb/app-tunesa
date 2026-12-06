@@ -2,6 +2,7 @@
 
 namespace App\Modules\Finance\Models;
 
+use App\Modules\Core\Models\Branch;
 use App\Modules\Core\Models\Concerns\BelongsToTenant;
 use App\Modules\Core\Models\Tenant;
 use Illuminate\Database\Eloquent\Model;
@@ -39,6 +40,18 @@ class DocumentSequence extends Model
         $last = (int) static::query()->where(['tenant_id' => $tenant->id, 'type' => $type, 'series' => $series, 'year' => $year])->value('last_number');
 
         return sprintf('%s-%s-%s-%06d-%d', $type, $tenant->code, $series, $last + 1, $year);
+    }
+
+    /** Serie de la sede en los correlativos (su serie de documentos o su código), sin repetir la abreviatura de la empresa */
+    public static function seriesFor(?Branch $branch, ?Tenant $tenant): string
+    {
+        return self::seriesFrom(self::withoutCompany($branch?->document_series ?: $branch?->code, $tenant));
+    }
+
+    /** "TN-TRUX02" en la empresa TN es "TRUX02": el correlativo ya lleva la abreviatura (RQ-TN-TRUX02-…) */
+    public static function withoutCompany(?string $series, ?Tenant $tenant): ?string
+    {
+        return $series && $tenant?->code ? preg_replace('/^\s*' . preg_quote($tenant->code, '/') . '-+/i', '', $series) : $series;
     }
 
     /** Serie = código de la sede (solo letras, dígitos y guion); sin sede, 001 */

@@ -36,8 +36,14 @@ class Requisition extends Model
         'LIQUIDACION'   => 'Liquidación de beneficios sociales',
     ];
 
-    /** Tope del Requerimiento Express (soles, exclusivo) */
+    /** Tope del Requerimiento Express (soles, exclusivo) si la empresa no fijó el suyo */
     public const EXPRESS_LIMIT = 600;
+
+    /** Tope de la empresa (Apoderados y firmas); 0 = sin Express */
+    public static function expressLimit(?\App\Modules\Core\Models\Tenant $tenant): int
+    {
+        return (int) data_get($tenant?->settings, 'finance.express_limit', self::EXPRESS_LIMIT);
+    }
 
     /** Etapas en las que aún se puede editar o anular */
     public const OPEN = ['requested', 'approved', 'quoting'];
@@ -55,7 +61,7 @@ class Requisition extends Model
     public const PAYMENT_ORIGINS = ['TRANSFERENCIA', 'CAJA EFECTIVO', 'CAJA PASAJES', 'CAJA ENCOMIENDAS', 'CAJA TOURS', 'OTROS'];
 
     protected $fillable = [
-        'tenant_id', 'series', 'number', 'code', 'year', 'is_express', 'requested_at', 'detail', 'area', 'requested_by', 'user_id', 'email', 'plate', 'km',
+        'tenant_id', 'series', 'number', 'code', 'year', 'is_express', 'requested_at', 'detail', 'area', 'position', 'requested_by', 'user_id', 'requester_id', 'email', 'plate', 'km',
         'agency', 'site', 'delivery_place', 'classification', 'stage', 'payment_terms', 'notes', 'supplier_id',
         'purchase_order_number', 'service_order_number', 'ordered_at', 'received_at', 'invoice_number', 'invoice_path', 'invoice_date', 'vehicle_id', 'employee_id', 'payroll_period', 'payroll_concept', 'payment_origin', 'sale_type', 'priority',
         'payment_method', 'reviewed_by', 'reviewed_by_id', 'reviewed_at', 'currency', 'amount', 'amount_payable', 'has_detraction',
@@ -89,6 +95,51 @@ class Requisition extends Model
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    /** ¿Lo registró o es quien lo pide? Nadie aprueba lo suyo */
+    public function belongsToUser(User $user): bool
+    {
+        return in_array($user->id, [$this->user_id, $this->requester_id], true);
+    }
+
+    /** Quien lo registró y el colaborador que lo pide (una sola vez si es la misma persona) */
+    public function interested(): Collection
+    {
+        return User::withoutGlobalScopes()->whereNull('deleted_at')->where('status', 'active')
+            ->whereKey(array_filter([$this->user_id, $this->requester_id]))->get();
+    }
+
+    /**
+     * Personas designadas en Apoderados y firmas para validar los requerimientos de la empresa, sin quien
+     * lo pide. Vacío (nadie designado, o el único es quien lo pide): valida quien tenga el permiso.
+     */
+    public function designatedReviewers(): Collection
+    {
+        return Signatory::withoutGlobalScopes()->where('tenant_id', $this->tenant_id)->where('is_active', true)->where('can_approve', true)
+            ->with('user')->get()->pluck('user')->filter()
+            ->filter(fn (User $u) => $u->status === 'active' && $u->canActInTenant((int) $this->tenant_id)
+                && $u->hasPermission('requisitions.approve') && ! $this->belongsToUser($u))
+            ->values();
+    }
+
+    /** A quién se le avisa que hay algo por aprobar: la jefatura en el Express; si no, los designados o quien tenga el permiso */
+    public function reviewersToNotify(): Collection
+    {
+        if ($this->is_express) {
+            $registrar = User::withoutGlobalScopes()->find($this->user_id);
+            $bosses = ($registrar?->primaryBranch()->first()?->supervisors()->where('users.status', 'active')->get() ?? collect())
+                ->reject(fn (User $u) => $this->belongsToUser($u))->values();
+            if ($bosses->isNotEmpty()) {
+                return $bosses;
+            }
+        }
+        $designated = $this->designatedReviewers();
+
+        return $designated->isNotEmpty() ? $designated
+            : User::withoutGlobalScopes()->whereNull('deleted_at')->where('tenant_id', $this->tenant_id)->where('status', 'active')
+                ->where('role', '!=', 'employee')->get()
+                ->filter(fn (User $u) => $u->hasPermission('requisitions.approve') && ! $this->belongsToUser($u))->values();
     }
 
     public function supplier(): BelongsTo
