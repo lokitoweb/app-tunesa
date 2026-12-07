@@ -24,6 +24,7 @@ use App\Modules\Finance\Models\PaymentInstallment;
 use App\Modules\Finance\Models\Product;
 use App\Modules\Finance\Models\Quotation;
 use App\Modules\Finance\Models\Requisition;
+use App\Modules\Finance\Models\RequisitionItem;
 use App\Modules\Finance\Models\Signatory;
 use App\Modules\Finance\Models\Supplier;
 use App\Modules\Finance\Models\SupplierBankAccount;
@@ -38,8 +39,8 @@ use Inertia\Response;
 
 /**
  * Requerimientos y compras (FrmReq del ERP de escritorio): quien solicita
- * registra el requerimiento con sus productos; gerencia lo aprueba o
- * rechaza; logística cotiza con proveedores y emite la OC u OS, que deja
+ * registra el requerimiento (los productos son opcionales: logística los
+ * detalla al cotizar); gerencia lo aprueba o rechaza; logística cotiza con proveedores y emite la OC u OS, que deja
  * las cuotas listas para tesorería.
  */
 class RequisitionWebController extends Controller
@@ -153,7 +154,7 @@ class RequisitionWebController extends Controller
                 'series' => $series, 'number' => $number, 'code' => $code, 'year' => $year,
                 'stage' => 'requested', 'user_id' => $request->user()->id,
             ]);
-            $this->syncItems($requisition, $data['items']);
+            $this->syncItems($requisition, $data['items'] ?? []);
 
             return $requisition;
         });
@@ -177,7 +178,7 @@ class RequisitionWebController extends Controller
                     'classification', 'stage', 'priority', 'notes', 'reviewed_by', 'payment_terms', 'payment_method', 'payment_origin',
                     'currency', 'amount', 'installments', 'purchase_order_number', 'service_order_number', 'is_express', 'is_direct_payment', 'amount_payable', 'discount_amount', 'delivery_mode', 'quote_payment_terms', 'quote_notes', 'cash_flow_concept']),
                 'quote_requests' => $r->quoteRequests()->with('supplier:id,name,ruc,email')->orderBy('id')->get()->map(fn ($q) => [
-                    'id' => $q->id, 'code' => $q->code, 'supplier' => $q->supplier?->name, 'has_email' => (bool) $q->supplier?->email,
+                    'id' => $q->id, 'code' => $q->code, 'supplier' => $q->supplier?->name, 'has_email' => (bool) $q->supplier?->email, 'has_signed' => (bool) $q->signed_path,
                     'emailed_at' => $q->emailed_at?->timezone(tenant_timezone())->format('d/m/Y H:i'), 'supplier_id' => $q->supplier_id,
                 ]),
                 'code'         => $r->code(),
@@ -188,14 +189,14 @@ class RequisitionWebController extends Controller
                 'ordered_at'   => $r->ordered_at?->timezone(tenant_timezone())->format('d/m/Y H:i'),
                 'is_open'      => $r->isOpen(),
                 'has_attachment' => filled($r->attachments['request'] ?? null),
-                // Req Aprobado por (sisgere ComboBox7: el aprobador de cada empresa): los designados para validar o, sin ellos, los apoderados activos
-                'approvers'    => Signatory::where('is_active', true)->where('tenant_id', $r->tenant_id)->with('user:id,first_name,last_name')->get()
-                    ->pipe(fn ($all) => $all->contains('can_approve', true) ? $all->where('can_approve', true) : $all)
+                // Req Aprobado por (sisgere ComboBox7: el aprobador de cada empresa): los designados para validar o, sin ellos, los apoderados cuyo rol aprueba
+                'approvers'    => Signatory::where('is_active', true)->where('tenant_id', $r->tenant_id)->with('user')->get()
+                    ->pipe(fn ($all) => $all->contains('can_approve', true) ? $all->where('can_approve', true) : $all->filter(fn ($s) => $s->user?->hasPermission('requisitions.approve')))
                     ->map(fn ($s) => trim(($s->user?->full_name ?? '') . ($s->position ? " · {$s->position}" : '')))->filter()->values(),
                 'is_mine'      => $r->user_id === $user->id,
                 'supplier'     => $r->supplier?->only(['id', 'name', 'ruc']),
                 'items'        => $r->items->map(fn ($i) => [
-                    'id' => $i->id, 'product' => $i->product?->name, 'unit' => $i->product?->unit, 'quantity' => (float) $i->quantity, 'justification' => $i->justification,
+                    'id' => $i->id, 'kind' => $i->kind, 'product' => $i->parts()[0], 'detail' => $i->parts()[1], 'unit' => $i->product?->unit, 'quantity' => (float) $i->quantity, 'justification' => $i->justification,
                     'received_quantity' => (float) $i->received_quantity,
                     'unit_price' => $i->unit_price !== null ? (float) $i->unit_price : null,
                     'discount_percent' => (float) $i->discount_percent, 'subtotal' => $i->subtotal !== null ? (float) $i->subtotal : null,
@@ -245,9 +246,13 @@ class RequisitionWebController extends Controller
                 'edit'     => $r->stage === 'requested' && ($r->user_id === $user->id || $user->hasPermission('requisitions.view_all')),
                 'approve'  => $this->canReview($r, $user),
                 'purchase' => $user->hasPermission('purchasing.manage'),
+                'items'    => $user->hasPermission('purchasing.manage') && $this->itemsEditable($r),
                 'invoice'  => $r->stage === 'ordered' && ($user->hasPermission('purchasing.manage') || $user->hasPermission('treasury.pay')),
                 'receive'  => $r->stage === 'ordered' && $r->purchase_order_number && ! $r->received_at && $user->hasPermission('inventory.manage'),
             ],
+            // Para detallar lo que se cotiza y elegir a qué agencia lo entregan
+            'products'    => $user->hasPermission('purchasing.manage') ? Product::orderBy('name')->limit(1000)->get(['name', 'unit']) : [],
+            'addresses'   => $user->hasPermission('purchasing.manage') ? self::addresses() : [],
             'branches'    => $user->hasPermission('inventory.manage') ? \App\Modules\Core\Models\Branch::orderBy('name')->get(['id', 'name']) : [],
         ]);
     }
@@ -266,7 +271,7 @@ class RequisitionWebController extends Controller
 
         DB::transaction(function () use ($r, $data) {
             $r->update($this->header($data));
-            $this->syncItems($r, $data['items']);
+            $this->syncItems($r, $data['items'] ?? []);
         });
         $this->audit->log('requisition.updated', $r, ['code' => $r->code()]);
 
@@ -316,6 +321,7 @@ class RequisitionWebController extends Controller
     {
         $r = Requisition::findOrFail($id);
         abort_unless(in_array($r->stage, ['approved', 'quoting'], true), 422, 'Solo se cotizan requerimientos aprobados.');
+        $this->requireItems($r, 'supplier_id');
 
         $data = $request->validate([
             'supplier_id' => ['required', Rule::exists('suppliers', 'id')->where('tenant_id', $r->tenant_id)->whereNull('deleted_at')],
@@ -485,6 +491,10 @@ class RequisitionWebController extends Controller
             'schedule.*.due_date' => 'el vencimiento de la cuota :position', 'schedule.*.amount' => 'el monto de la cuota :position',
         ]);
 
+        // La OC entra al almacén; si todo es servicio no habría nada que recibir
+        if ($data['type'] === 'purchase' && $r->items->isNotEmpty() && $r->items->every(fn ($i) => $i->kind === 'service')) {
+            throw ValidationException::withMessages(['type' => 'Solo hay servicios: emite una orden de servicio (OS).']);
+        }
         $pricing = $this->pricing($r, $data);
         // Con precios por ítem, el total de la orden sale de ellos (con su IGV); sin precios, de la cotización
         $quotation = $r->quotations()->findOrFail($data['quotation_id']);
@@ -596,31 +606,39 @@ class RequisitionWebController extends Controller
     {
         $r = Requisition::with('tenant')->findOrFail($id);
         abort_unless(in_array($r->stage, ['approved', 'quoting'], true), 422, 'La solicitud de cotización se envía con el requerimiento aprobado.');
+        $this->requireItems($r, 'supplier_ids');
         $data = $request->validate([
             'supplier_ids'        => ['required', 'array', 'min:1', 'max:30'],
             'supplier_ids.*'      => ['integer', 'distinct', Rule::exists('suppliers', 'id')->where('tenant_id', $r->tenant_id)->where('is_active', true)->whereNull('deleted_at')],
             'delivery_mode'       => ['required', Rule::in(['pickup', 'delivery'])],
-            'delivery_place'      => ['nullable', 'required_if:delivery_mode,delivery', 'string', 'max:100'],
+            'delivery_place'      => ['nullable', 'required_if:delivery_mode,delivery', 'string', 'max:255'],
             'quote_payment_terms' => ['nullable', 'string', 'max:100'],
             'quote_notes'         => ['nullable', 'string', 'max:300'],
         ], ['supplier_ids.required' => 'Elige al menos un proveedor.', 'supplier_ids.*.exists' => 'Uno de los proveedores no está activo.',
             'delivery_place.required_if' => 'Indica el lugar de entrega.'],
             ['delivery_mode' => 'el tipo de entrega', 'delivery_place' => 'el lugar de entrega', 'quote_payment_terms' => 'la condición de pago', 'quote_notes' => 'la observación']);
 
+        // Lo ya firmado no se cambia: la copia en papel dejaría de coincidir con lo enviado
+        if ($signed = $r->quoteRequests()->whereIn('supplier_id', $data['supplier_ids'])->whereNotNull('signed_path')->pluck('code')->implode(', ')) {
+            throw ValidationException::withMessages(['supplier_ids' => "Ya tiene copia firmada y no se vuelve a emitir: {$signed}."]);
+        }
+
         $user = $request->user();
         $requests = DB::transaction(function () use ($r, $data, $user) {
-            $r->update(collect($data)->only(['delivery_mode', 'delivery_place', 'quote_payment_terms', 'quote_notes'])->all());
+            // Con recojo en tienda se conserva el lugar de entrega que pidió el colaborador
+            $r->update(collect($data)->only(['delivery_mode', 'quote_payment_terms', 'quote_notes', ...($data['delivery_mode'] === 'delivery' ? ['delivery_place'] : [])])->all());
+            $snapshot = fn ($sid) => FinanceDocumentPdf::quoteSnapshot($r->load('items.product'), Supplier::findOrFail($sid), $user);
 
-            return collect($data['supplier_ids'])->map(function ($sid) use ($r, $user) {
+            return collect($data['supplier_ids'])->map(function ($sid) use ($r, $user, $snapshot) {
                 $existing = $r->quoteRequests()->where('supplier_id', $sid)->first();
                 if ($existing) {
-                    $existing->update(['sent_by' => $user->full_name]);
+                    $existing->update(['sent_by' => $user->full_name, 'snapshot' => $snapshot($sid)]);
 
                     return $existing;
                 }
                 [, $code] = DocumentSequence::next($r->tenant, 'SC', DocumentSequence::seriesFrom($r->year ? $r->series : null), (int) now()->year);
 
-                return $r->quoteRequests()->create(['tenant_id' => $r->tenant_id, 'supplier_id' => $sid, 'code' => $code, 'sent_by' => $user->full_name]);
+                return $r->quoteRequests()->create(['tenant_id' => $r->tenant_id, 'supplier_id' => $sid, 'code' => $code, 'sent_by' => $user->full_name, 'snapshot' => $snapshot($sid)]);
             });
         });
         $this->audit->log('requisition.quote_requested', $r, ['code' => $r->code(), 'requests' => $requests->pluck('code')->all()]);
@@ -654,6 +672,45 @@ class RequisitionWebController extends Controller
         return response(FinanceDocumentPdf::quoteRequest($q), 200, [
             'Content-Type' => 'application/pdf', 'Content-Disposition' => "inline; filename=\"{$q->code}.pdf\"", 'Cache-Control' => 'private, no-store',
         ]);
+    }
+
+    /** Copia impresa y firmada de la solicitud (evidencia); con el requerimiento cerrado ya no se reemplaza */
+    public function signedQuoteRequest(Request $request, int $id, int $quoteRequest): RedirectResponse
+    {
+        $r = Requisition::findOrFail($id);
+        $q = $r->quoteRequests()->findOrFail($quoteRequest);
+        abort_if($r->stage === 'cancelled' || ($q->signed_path && ! $r->isOpen()), 422, 'La copia firmada ya no se puede cambiar.');
+        $request->validate(['file' => ['required', 'file', 'mimes:pdf,jpg,jpeg,png,webp', 'max:5120', new SafeUpload()]],
+            ['file.required' => 'Elige la imagen o el PDF.', 'file.mimes' => 'La copia firmada debe ser PDF o imagen (JPG, PNG).', 'file.max' => 'El archivo pesa más de 5 MB.']);
+
+        $old = $q->signed_path;
+        $q->update(['signed_path' => $request->file('file')->store("finance/{$r->tenant_id}/quote-requests", self::DISK)]);
+        if ($old) {
+            Storage::disk(self::DISK)->delete($old);
+        }
+        $this->audit->log('requisition.quote_signed', $r, ['code' => $r->code(), 'request' => $q->code]);
+
+        return back()->with('success', "Copia firmada de {$q->code} guardada.");
+    }
+
+    public function signedQuoteRequestFile(Request $request, int $id, int $quoteRequest)
+    {
+        return PrivateFile::response(self::DISK, $this->visible($request)->findOrFail($id)->quoteRequests()->findOrFail($quoteRequest)->signed_path);
+    }
+
+    /** Logística detalla lo que se va a cotizar, hasta que llega la primera cotización */
+    public function updateItems(Request $request, int $id): RedirectResponse
+    {
+        $r = Requisition::findOrFail($id);
+        abort_unless($this->itemsEditable($r), 422, 'Los productos se cambian con el requerimiento aprobado y sin cotizaciones registradas.');
+        $data = $request->validate(self::itemRules(true), self::ITEM_MESSAGES, self::ITEM_NAMES);
+
+        $list = fn () => $r->items()->with('product')->get()->map(fn ($i) => (float) $i->quantity . ' × ' . $i->fullName())->implode(', ');
+        $before = $list();
+        DB::transaction(fn () => $this->syncItems($r, $data['items']));
+        $this->audit->log('requisition.items_updated', $r, ['code' => $r->code(), 'from' => $before, 'to' => $list()]);
+
+        return back()->with('success', 'Productos y servicios guardados.');
     }
 
     /** Columnas del Excel de ítems (sisgere FrmEXCEL: nombre, cantidad, unidad, justificación) */
@@ -749,6 +806,36 @@ class RequisitionWebController extends Controller
 
     private const DISK = TreasuryWebController::VOUCHER_DISK;
 
+    private const ITEM_MESSAGES = ['items.required' => 'Agrega al menos un producto o servicio.', 'items.min' => 'Agrega al menos un producto o servicio.'];
+
+    private const ITEM_NAMES = ['items.*.product' => 'el producto', 'items.*.quantity' => 'la cantidad', 'items.*.detail' => 'el detalle'];
+
+    private static function itemRules(bool $required): array
+    {
+        return [
+            'items'                 => $required ? ['required', 'array', 'min:1', 'max:100'] : ['nullable', 'array', 'max:100'],
+            'items.*.kind'          => ['nullable', Rule::in(['product', 'service'])],
+            'items.*.product'       => ['required', 'string', 'max:100'],
+            'items.*.detail'        => ['nullable', 'string', 'max:100'],
+            'items.*.unit'          => ['nullable', 'string', 'max:50'],
+            'items.*.quantity'      => ['required', 'numeric', 'min:0.001', 'max:99999999'],
+            'items.*.justification' => ['nullable', 'string', 'max:100'],
+        ];
+    }
+
+    private function itemsEditable(Requisition $r): bool
+    {
+        return in_array($r->stage, ['approved', 'quoting'], true) && ! $r->quotations()->exists();
+    }
+
+    /** No se cotiza sin decir qué (el requerimiento puede llegar solo con la glosa) */
+    private function requireItems(Requisition $r, string $field): void
+    {
+        if ($r->items()->doesntExist()) {
+            throw ValidationException::withMessages([$field => 'Primero agrega los productos o servicios que se van a cotizar.']);
+        }
+    }
+
     /** Solo los mensajes propios de este flujo; los genéricos vienen de lang/es/validation.php */
     private const MESSAGES = [
         'expires_at.after_or_equal' => 'La vigencia no puede ser anterior a la fecha de la cotización.',
@@ -834,13 +921,10 @@ class RequisitionWebController extends Controller
             'plate'                 => ['nullable', 'string', 'max:50'],
             'km'                    => ['nullable', 'string', 'max:50'],
             'agency'                => [$agencies ? 'required' : 'nullable', 'string', 'max:100', ...($agencies ? [Rule::in($agencies)] : [])],
-            'site'                  => ['nullable', 'string', 'max:100'],
-            'delivery_place'        => ['nullable', 'string', 'max:100'],
-            'items'                 => ['required', 'array', 'min:1', 'max:100'],
-            'items.*.product'       => ['required', 'string', 'max:100'],
-            'items.*.unit'          => ['nullable', 'string', 'max:50'],
-            'items.*.quantity'      => ['required', 'numeric', 'min:0.001', 'max:99999999'],
-            'items.*.justification' => ['nullable', 'string', 'max:100'],
+            'site'                  => ['nullable', 'string', 'max:255'],
+            'delivery_place'        => ['nullable', 'string', 'max:255'],
+            // El normal puede ir solo con la glosa; el Express se ordena directo y sí los necesita
+            ...self::itemRules($request->boolean('is_express')),
             'vehicle_id'            => ['nullable', Rule::exists('vehicles', 'id')->where('tenant_id', current_tenant_id_or_null())->whereNull('deleted_at')],
             'is_express'            => ['boolean'],
             'amount'                => ['nullable', 'required_if:is_express,true,1', 'numeric', 'min:0.01', 'lt:' . $limit],
@@ -851,10 +935,10 @@ class RequisitionWebController extends Controller
             'requested_by.required_without' => 'Elige el colaborador que lo pide.',
             'agency.required'    => 'Elige la agencia.',
             'agency.in'          => filled($r?->agency) ? 'La agencia no se cambia: el número ya lleva su serie.' : 'Elige una agencia de la lista.',
-        ] + ['items.required' => 'Agrega al menos un producto.', 'items.min' => 'Agrega al menos un producto.'], [
+        ] + self::ITEM_MESSAGES, [
             'requested_at' => 'la fecha', 'detail' => 'la glosa', 'requested_by' => 'el colaborador', 'area' => 'el área', 'classification' => 'la clasificación',
-            'priority' => 'la prioridad', 'items.*.product' => 'el producto', 'items.*.quantity' => 'la cantidad',
-        ]);
+            'priority' => 'la prioridad',
+        ] + self::ITEM_NAMES);
         if ($person = empty($data['requester_id']) ? null : User::withoutGlobalScopes()->find($data['requester_id'])) {
             $department = $person->department()->withoutGlobalScopes()->value('name');
             $data = [
@@ -883,13 +967,19 @@ class RequisitionWebController extends Controller
     private function syncItems(Requisition $r, array $items): void
     {
         $r->items()->delete();
-        foreach ($items as $item) {
+        foreach (array_values($items) as $n => $item) {
+            // Sin tipo (Excel): lo dice su unidad de medida
+            $kind = $item['kind'] ?? (($item['unit'] ?? null) === 'UNIDAD (SERVICIOS)' ? 'service' : 'product');
+            $name = RequisitionItem::catalogName($kind, $item['product'], $item['detail'] ?? null);
+            if (mb_strlen($name) > 100) {
+                throw ValidationException::withMessages(["items.{$n}.detail" => 'El producto con su detalle pasa de 100 caracteres.']);
+            }
             $product = Product::firstOrCreate(
-                ['tenant_id' => $r->tenant_id, 'name' => trim($item['product'])],
+                ['tenant_id' => $r->tenant_id, 'name' => $name],
                 ['unit' => $item['unit'] ?? null, 'classification' => $r->classification],
             );
             $r->items()->create([
-                'product_id' => $product->id, 'quantity' => $item['quantity'], 'justification' => $item['justification'] ?? null,
+                'product_id' => $product->id, 'kind' => $kind, 'detail' => filled($item['detail'] ?? null) ? trim($item['detail']) : null, 'quantity' => $item['quantity'], 'justification' => $item['justification'] ?? null,
             ]);
         }
     }
@@ -902,7 +992,7 @@ class RequisitionWebController extends Controller
                 'code'         => $r->exists ? $r->code() : null,
                 'requested_at' => ($r->requested_at ?? now())->format('Y-m-d'),
                 'items'        => $r->exists
-                    ? $r->items->map(fn ($i) => ['product' => $i->product?->name, 'unit' => $i->product?->unit, 'quantity' => (float) $i->quantity, 'justification' => $i->justification ?? ''])
+                    ? $r->items->map(fn ($i) => ['kind' => $i->kind, 'product' => $i->parts()[0], 'detail' => $i->parts()[1] ?? '', 'unit' => $i->product?->unit, 'quantity' => (float) $i->quantity, 'justification' => $i->justification ?? ''])
                     : [],
             ],
             'products' => Product::orderBy('name')->limit(1000)->get(['name', 'unit']),
@@ -911,7 +1001,7 @@ class RequisitionWebController extends Controller
             // Agencias (sisgere: MOSTRAR_AGENCIA); al elegir una se llenan sede y lugar de entrega con su dirección
             // y se ve el N.º que tocará con su serie (sisgere: seriereq + mostrar_nroreq)
             'branches' => Branch::where('is_active', true)->orderBy('name')->get(['name', 'address', 'code', 'document_series'])
-                ->map(fn (Branch $b) => ['name' => $b->name, 'address' => $b->address, 'next_code' => $this->nextCode($b)]),
+                ->map(fn (Branch $b) => ['name' => $b->name, 'address' => $b->address, 'place' => self::place($b), 'next_code' => $this->nextCode($b)]),
             'next_code' => $this->nextCode(request()->user()->primaryBranch()->first() ?? request()->user()->assignedBranch),
             // Colaborador (sisgere MOSTRAR_colaborador): personal activo de la empresa con sus agencias; al elegir uno se
             // llenan correo y cargo. Quien registra siempre está (gerencia de otra empresa del grupo con acceso a esta)
@@ -921,6 +1011,18 @@ class RequisitionWebController extends Controller
                 ->map(fn (User $u) => ['id' => $u->id, 'name' => $u->full_name, 'email' => $u->email, 'position' => $u->position,
                     'agencies' => $u->branches->pluck('name')->push($u->assignedBranch?->name)->filter()->unique()->values()])->values(),
         ]);
+    }
+
+    /** Dirección de entrega con su agencia: dos sedes pueden llamarse igual («TERRAPUERTO») */
+    private static function place(Branch $b): ?string
+    {
+        return filled($b->address) ? mb_substr("{$b->name} · {$b->address}", 0, 255) : null;
+    }
+
+    private static function addresses(): \Illuminate\Support\Collection
+    {
+        return Branch::where('is_active', true)->orderBy('name')->get(['name', 'address'])
+            ->map(fn (Branch $b) => ['agency' => $b->name, 'place' => self::place($b)])->filter(fn ($a) => $a['place'])->values();
     }
 
     private function nextCode(?Branch $branch): ?string

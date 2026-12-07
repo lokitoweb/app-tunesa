@@ -2,6 +2,8 @@
 import { ref, computed } from 'vue';
 import { Link, router, useForm } from '@inertiajs/vue3';
 import AppLayout from '@/Modules/Core/Layouts/AppLayout.vue';
+import DeliveryPlace from '@/Modules/Finance/Components/DeliveryPlace.vue';
+import ItemLines from '@/Modules/Finance/Components/ItemLines.vue';
 import { useConfirm } from '@/Modules/Core/Composables/useConfirm';
 import { money } from '@/Modules/Core/format';
 
@@ -12,6 +14,8 @@ const props = defineProps({
     options: { type: Object, required: true },
     can: { type: Object, required: true },
     branches: { type: Array, default: () => [] },
+    products: { type: Array, default: () => [] },
+    addresses: { type: Array, default: () => [] },
 });
 
 const { ask } = useConfirm();
@@ -55,6 +59,20 @@ async function cancel() {
     if (ok) router.post(`/requisitions/${r.value.id}/cancel`, {}, { preserveScroll: true });
 }
 
+// ---------------------------------------------------------------- productos y servicios (los detalla logística)
+const lines = useForm({ items: [] });
+const showItems = ref(false);
+function openItems() {
+    lines.items = r.value.items.map((i) => ({ kind: i.kind, product: i.product, detail: i.detail || '', unit: i.unit, quantity: i.quantity, justification: i.justification || '' }));
+    lines.clearErrors();
+    showItems.value = true;
+}
+function saveItems() {
+    lines.items = lines.items.filter((i) => i.product.trim() !== '');
+    lines.put(`/requisitions/${r.value.id}/items`, { preserveScroll: true, onSuccess: () => (showItems.value = false) });
+}
+const itemName = (i) => [i?.product, i?.detail].filter(Boolean).join(' ');
+
 // ---------------------------------------------------------------- cotizaciones
 const blankQuote = () => ({ supplier_id: '', supplier_bank_account_id: '', number: '', amount: '', currency: 'PEN', quoted_at: today, expires_at: '', contact: '', phone: '', notes: '', file: null });
 const quote = useForm(blankQuote());
@@ -72,11 +90,22 @@ const showQr = ref(false);
 const qr = useForm({ supplier_ids: [], delivery_mode: 'pickup', delivery_place: '', quote_payment_terms: '', quote_notes: '' });
 function openQr() {
     showQr.value = !showQr.value;
+    // Sin marcar a los anteriores: volver a marcarlos les reenvía la solicitud con estas condiciones
     Object.assign(qr, {
-        supplier_ids: r.value.quote_requests.map((q) => q.supplier_id), delivery_mode: r.value.delivery_mode || 'pickup',
-        delivery_place: r.value.delivery_place || '', quote_payment_terms: r.value.quote_payment_terms || '', quote_notes: r.value.quote_notes || '',
+        supplier_ids: [], delivery_mode: r.value.delivery_mode || 'pickup',
+        // La que pidió el colaborador o, si no hay, la de su agencia
+        delivery_place: r.value.delivery_place || props.addresses.find((a) => a.agency === r.value.agency)?.place || '', quote_payment_terms: r.value.quote_payment_terms || '', quote_notes: r.value.quote_notes || '',
     });
     qr.clearErrors();
+}
+const isSigned = (sid) => r.value.quote_requests.some((q) => q.supplier_id === sid && q.has_signed);
+const signed = useForm({ file: null });
+const signedFor = ref(null);
+function sendSigned(q, event) {
+    signed.file = event.target.files[0];
+    event.target.value = '';
+    signedFor.value = q.id;
+    if (signed.file) signed.post(`/requisitions/${r.value.id}/quote-requests/${q.id}/signed`, { preserveScroll: true, forceFormData: true });
 }
 // Rubro (sisgere ComboBox10): muestra solo sus proveedores; los ya marcados siguen a la vista
 const qrCategory = ref('');
@@ -96,7 +125,7 @@ function saveInvoice() {
 }
 
 // ---------------------------------------------------------------- recepción en almacén
-const pendingItems = computed(() => r.value.items.filter((i) => i.quantity - i.received_quantity > 0.0005));
+const pendingItems = computed(() => r.value.items.filter((i) => i.kind === 'product' && i.quantity - i.received_quantity > 0.0005));
 const unitCost = () => {
     const total = r.value.items.reduce((s, i) => s + Number(i.quantity), 0);
     return total ? Number((Number(r.value.amount) / total).toFixed(4)) : 0;
@@ -104,7 +133,7 @@ const unitCost = () => {
 const receipt = useForm({ branch_id: '', date: today, items: [] });
 const showReceive = ref(false);
 function openReceive() {
-    receipt.items = pendingItems.value.map((i) => ({ id: i.id, product: i.product, quantity: Number((i.quantity - i.received_quantity).toFixed(3)), unit_cost: unitCost() }));
+    receipt.items = pendingItems.value.map((i) => ({ id: i.id, product: itemName(i), quantity: Number((i.quantity - i.received_quantity).toFixed(3)), unit_cost: unitCost() }));
     receipt.clearErrors();
     showReceive.value = true;
 }
@@ -133,6 +162,7 @@ const manualSchedule = ref(false);
 const showOrder = ref(false);
 function openOrder(q) {
     order.quotation_id = q.id;
+    if (r.value.items.length && r.value.items.every((i) => i.kind === 'service')) order.type = 'service';
     order.items = r.value.items.map((i) => ({ id: i.id, unit_price: i.unit_price ?? '', discount_percent: i.discount_percent || 0 }));
     order.clearErrors();
     manualSchedule.value = false;
@@ -300,7 +330,18 @@ function emitOrder() {
                             <template v-if="requisition.reviewed_at && requisition.stage !== 'rejected'"><dt class="col-sm-4 text-body-secondary fw-normal">Aprobado por</dt><dd class="col-sm-8">{{ requisition.reviewed_by }} · {{ requisition.reviewed_at }}</dd></template>
                         </dl>
                     </div>
-                    <div class="table-responsive">
+                    <div v-if="can.items" class="card-body border-top py-2 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                        <span class="small" :class="requisition.items.length ? 'text-body-secondary' : 'text-warning-emphasis fw-semibold'">{{ requisition.items.length ? 'Productos y servicios a cotizar' : 'Agrega lo que se va a cotizar' }}</span>
+                        <button v-if="!showItems" type="button" class="btn btn-sm btn-outline-primary" @click="openItems"><i class="bi bi-list-check me-1"></i>{{ requisition.items.length ? 'Cambiar' : 'Agregar' }} productos y servicios</button>
+                    </div>
+                    <form v-if="can.items && showItems" class="card-body border-top" novalidate @submit.prevent="saveItems">
+                        <ItemLines :items="lines.items" :products="products" :units="options.units" :errors="lines.errors" />
+                        <div class="d-flex justify-content-end gap-2">
+                            <button type="button" class="btn btn-sm btn-light" @click="showItems = false">Cancelar</button>
+                            <button type="submit" class="btn btn-sm btn-primary" :disabled="lines.processing">Guardar productos y servicios</button>
+                        </div>
+                    </form>
+                    <div v-else-if="requisition.items.length" class="table-responsive">
                         <table class="table table-sm align-middle mb-0">
                             <thead class="table-light"><tr>
                                 <th>DESCRIPCIÓN</th><th>UNID MED</th><th class="text-end">CANT.</th>
@@ -309,7 +350,7 @@ function emitOrder() {
                             </tr></thead>
                             <tbody>
                                 <tr v-for="item in requisition.items" :key="item.id">
-                                    <td>{{ item.product }}</td>
+                                    <td>{{ item.product }}<span v-if="item.detail" class="text-body-secondary"> · {{ item.detail }}</span><span v-if="item.kind === 'service'" class="badge bg-info-subtle text-info-emphasis ms-1">Servicio</span></td>
                                     <td class="small">{{ item.unit }}</td>
                                     <td class="text-end">{{ item.quantity }}</td>
                                     <template v-if="requisition.pricing">
@@ -473,8 +514,8 @@ function emitOrder() {
                             </div>
                             <div class="border rounded p-2" style="max-height: 160px; overflow: auto">
                                 <div v-for="s in qrSuppliers" :key="s.id" class="form-check small">
-                                    <input :id="`qr-${s.id}`" v-model="qr.supplier_ids" class="form-check-input" type="checkbox" :value="s.id" />
-                                    <label class="form-check-label" :for="`qr-${s.id}`">{{ s.name }} <span class="text-body-secondary">{{ s.ruc }}</span></label>
+                                    <input :id="`qr-${s.id}`" v-model="qr.supplier_ids" class="form-check-input" type="checkbox" :value="s.id" :disabled="isSigned(s.id)" />
+                                    <label class="form-check-label" :for="`qr-${s.id}`">{{ s.name }} <span class="text-body-secondary">{{ s.ruc }}{{ isSigned(s.id) ? ' · ya firmada' : requisition.quote_requests.some((q) => q.supplier_id === s.id) ? ' · ya solicitada: se reenvía' : '' }}</span></label>
                                 </div>
                             </div>
                             <div v-if="qr.errors.supplier_ids" class="small text-danger">{{ qr.errors.supplier_ids }}</div>
@@ -488,8 +529,7 @@ function emitOrder() {
                             </div>
                         </div>
                         <div v-if="qr.delivery_mode === 'delivery'" class="col-12">
-                            <input v-model.trim="qr.delivery_place" maxlength="100" class="form-control form-control-sm" placeholder="Lugar de entrega *" aria-label="Lugar de entrega" :class="{ 'is-invalid': qr.errors.delivery_place }" />
-                            <div class="invalid-feedback">{{ qr.errors.delivery_place }}</div>
+                            <DeliveryPlace id="qr-place" v-model="qr.delivery_place" :addresses="addresses" :error="qr.errors.delivery_place" small />
                         </div>
                         <div class="col-12"><input v-model.trim="qr.quote_payment_terms" maxlength="100" class="form-control form-control-sm" placeholder="Condición de pago (p. ej. crédito 30 días)" aria-label="Condición de pago" /></div>
                         <div class="col-12"><textarea v-model.trim="qr.quote_notes" maxlength="300" rows="2" class="form-control form-control-sm" placeholder="Observación" aria-label="Observación"></textarea></div>
@@ -499,7 +539,15 @@ function emitOrder() {
                         <li v-for="q in requisition.quote_requests" :key="q.id" class="list-group-item d-flex justify-content-between align-items-center gap-2">
                             <span><span class="font-monospace fw-semibold">{{ q.code }}</span> · {{ q.supplier }}
                                 <span class="d-block text-body-secondary">{{ q.emailed_at ? `Enviada por correo ${q.emailed_at}` : q.has_email ? 'Sin enviar' : 'Proveedor sin correo: envía el PDF' }}</span></span>
-                            <a :href="`/requisitions/${requisition.id}/quote-requests/${q.id}/pdf`" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary" aria-label="Ver PDF de la solicitud" title="Ver PDF"><i class="bi bi-filetype-pdf"></i></a>
+                            <span class="d-flex flex-wrap gap-1 justify-content-end">
+                                <a :href="`/requisitions/${requisition.id}/quote-requests/${q.id}/pdf`" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary" aria-label="Ver PDF de la solicitud" title="Ver PDF"><i class="bi bi-filetype-pdf"></i></a>
+                                <a v-if="q.has_signed" :href="`/requisitions/${requisition.id}/quote-requests/${q.id}/signed`" target="_blank" rel="noopener" class="btn btn-sm btn-outline-success"><i class="bi bi-file-earmark-check me-1"></i>Firmada</a>
+                                <label v-if="requisition.stage !== 'cancelled' && (requisition.is_open || !q.has_signed)" class="btn btn-sm btn-outline-primary mb-0" :class="{ disabled: signed.processing }">
+                                    <i class="bi bi-upload me-1"></i>{{ q.has_signed ? 'Reemplazar' : 'Subir firmada' }}
+                                    <input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp" class="d-none" :aria-label="`Subir copia firmada de ${q.code}`" @change="sendSigned(q, $event)" />
+                                </label>
+                                <span v-if="signedFor === q.id && signed.errors.file" class="text-danger w-100">{{ signed.errors.file }}</span>
+                            </span>
                         </li>
                     </ul>
                 </div>
@@ -611,6 +659,7 @@ function emitOrder() {
                                 <input id="ot-s" v-model="order.type" type="radio" class="btn-check" value="service" />
                                 <label class="btn btn-outline-primary" for="ot-s"><i class="bi bi-tools me-1"></i>Orden de servicio (OS)</label>
                             </div>
+                            <div v-if="order.errors.type" class="small text-danger mt-1">{{ order.errors.type }}</div>
                         </div>
                         <div class="col-sm-4">
                             <label class="form-label small fw-semibold" for="o-terms">Condición</label>
@@ -698,10 +747,10 @@ function emitOrder() {
                                     </thead>
                                     <tbody>
                                         <tr v-for="(line, i) in order.items" :key="line.id">
-                                            <td class="small">{{ itemFor(line.id)?.product }} <span class="text-body-secondary">{{ itemFor(line.id)?.unit }}</span></td>
+                                            <td class="small">{{ itemName(itemFor(line.id)) }} <span class="text-body-secondary">{{ itemFor(line.id)?.unit }}</span></td>
                                             <td class="text-end small">{{ itemFor(line.id)?.quantity }}</td>
-                                            <td><input v-model="line.unit_price" type="number" min="0" step="0.01" class="form-control form-control-sm text-end" :aria-label="`Precio unitario de ${itemFor(line.id)?.product}`" :class="{ 'is-invalid': order.errors[`items.${i}.unit_price`] }" /></td>
-                                            <td><input v-model="line.discount_percent" type="number" min="0" max="100" step="0.01" class="form-control form-control-sm text-end" :aria-label="`Descuento de ${itemFor(line.id)?.product}`" :class="{ 'is-invalid': order.errors[`items.${i}.discount_percent`] }" /></td>
+                                            <td><input v-model="line.unit_price" type="number" min="0" step="0.01" class="form-control form-control-sm text-end" :aria-label="`Precio unitario de ${itemName(itemFor(line.id))}`" :class="{ 'is-invalid': order.errors[`items.${i}.unit_price`] }" /></td>
+                                            <td><input v-model="line.discount_percent" type="number" min="0" max="100" step="0.01" class="form-control form-control-sm text-end" :aria-label="`Descuento de ${itemName(itemFor(line.id))}`" :class="{ 'is-invalid': order.errors[`items.${i}.discount_percent`] }" /></td>
                                             <td class="text-end small font-monospace">{{ line.unit_price === '' ? '—' : money(lineSubtotal(itemFor(line.id)?.quantity, line.unit_price, line.discount_percent), chosen?.currency) }}</td>
                                         </tr>
                                     </tbody>

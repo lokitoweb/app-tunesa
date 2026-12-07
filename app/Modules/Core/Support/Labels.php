@@ -115,6 +115,8 @@ final class Labels
         'requisition.updated'                => ['Requerimiento actualizado', 'primary', 'cart'],
         'requisition.approved'               => ['Requerimiento aprobado', 'success', 'cart-check'],
         'requisition.rejected'               => ['Requerimiento rechazado', 'danger', 'cart-x'],
+        'requisition.items_updated'          => ['Productos y servicios del requerimiento actualizados', 'primary', 'list-check'],
+        'requisition.quote_signed'           => ['Copia firmada de la solicitud de cotización', 'primary', 'file-earmark-check'],
         'requisition.quote_requested'        => ['Solicitud de cotización enviada', 'info', 'envelope-paper'],
         'requisition.paid'                 => ['Se registró un pago', 'success', 'cash-coin'],
         'requisition.cancelled'              => ['Requerimiento anulado', 'secondary', 'cart-x'],

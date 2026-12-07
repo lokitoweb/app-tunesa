@@ -193,9 +193,10 @@ class RequisitionFlowTest extends TestCase
         $this->actingAs($alien)->post("/requisitions/{$r->id}/review", ['decision' => 'approved'])->assertNotFound();
         $this->assertSame('requested', $r->fresh()->stage);
 
-        // Validación: sin productos no se registra
+        // Solo con la glosa se registra (logística detalla después); el Express sí exige productos
         app(TenantContext::class)->clear();
-        $this->actingAs($mine)->post('/requisitions', $this->payload(['items' => []]))->assertSessionHasErrors('items');
+        $this->actingAs($mine)->post('/requisitions', $this->payload(['items' => []]))->assertSessionHasNoErrors();
+        $this->post('/requisitions', $this->payload(['items' => [], 'is_express' => true, 'amount' => 100]))->assertSessionHasErrors('items');
     }
 
     public function test_express_is_validated_by_the_immediate_boss_and_ordered_with_one_supplier(): void

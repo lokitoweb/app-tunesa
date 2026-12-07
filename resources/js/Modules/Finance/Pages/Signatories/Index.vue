@@ -41,7 +41,7 @@ function submit() {
         <header class="page-head">
             <div class="page-head-text">
                 <h1 class="page-title">Apoderados y firmas</h1>
-                <p class="page-subtitle">Su firma se estampa en la OC/OS que aprueban y en la OP que autorizan. Aquí se designa quién valida los requerimientos, quién es el representante legal y quién autoriza los pagos de la empresa.</p>
+                <p class="page-subtitle">Su firma se estampa en la OC/OS que aprueban, en la OP que autorizan y en la solicitud de cotización (quien la elabora y el representante legal). Aquí se designa quién valida los requerimientos, quién es el representante legal y quién autoriza los pagos de la empresa.</p>
             </div>
             <div class="page-actions">
                 <button type="button" class="btn btn-primary" @click="open()"><i class="bi bi-plus-lg me-1"></i>Designar apoderado</button>
@@ -101,7 +101,7 @@ function submit() {
             </div>
         </section>
 
-        <AppModal :show="showForm" :title="form.id ? 'Editar apoderado' : 'Designar apoderado'" subtitle="La firma se estampa en las OC/OS y OP que firma o autoriza." :busy="form.processing" @close="showForm = false">
+        <AppModal :show="showForm" :title="form.id ? 'Editar apoderado' : 'Designar apoderado'" subtitle="Para quien elabora las solicitudes de cotización basta subir su firma, sin activar los permisos de abajo." :busy="form.processing" @close="showForm = false">
             <form id="sig-form" class="row g-3" novalidate @submit.prevent="submit">
                 <div v-if="!form.id" class="col-12">
                     <label class="form-label" for="s-user">Persona *</label>

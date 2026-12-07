@@ -2,10 +2,14 @@
 
 namespace App\Modules\Finance\Services;
 
+use App\Modules\Core\Models\Tenant;
 use App\Modules\Core\Models\TenantSetting;
+use App\Modules\Core\Models\User;
 use App\Modules\Finance\Models\PaymentInstallment;
+use App\Modules\Finance\Models\QuoteRequest;
 use App\Modules\Finance\Models\Requisition;
 use App\Modules\Finance\Models\Signatory;
+use App\Modules\Finance\Models\Supplier;
 use Dompdf\Dompdf;
 use Dompdf\Options;
 
@@ -27,7 +31,7 @@ final class FinanceDocumentPdf
             'tenant'    => $r->tenant,
             'supplier'  => $r->supplier,
             'rows'      => [
-                ['Requerimiento', $r->is_direct_payment ? null : $r->code()], ['Documento', $r->is_direct_payment ? $r->invoice_number : null], ['Detalle', $r->detail], ['Área', $r->area], ['Placa', $r->plate],
+                ['Requerimiento', $r->is_direct_payment ? null : $r->code()], ['Documento', $r->is_direct_payment ? $r->invoice_number : null], ['Detalle', $r->detail], $r->position ? ['Cargo', $r->position] : ['Área', $r->area], ['Placa', $r->plate],
                 ['Condición', trim("{$r->payment_terms} · {$r->payment_method}", ' ·')], ['Cuotas', $r->installments],
                 ['Descuento', (float) $r->discount_amount > 0 ? '− ' . self::money($r->currency, $r->discount_amount) : null],
                 ['Detracción', $r->detraction_reason ? "{$r->detraction_reason} - " . config("finance.detraction_reasons.{$r->detraction_reason}.0")
@@ -35,7 +39,7 @@ final class FinanceDocumentPdf
                 ['Neto a pagar', $r->detraction_reason ? self::money($r->currency, $r->amount_payable) : null],
             ],
             // [producto, unidad, cantidad, precio unitario, descuento %, importe]; sin precios, solo las 3 primeras
-            'items'     => $r->items->map(fn ($i) => [$i->product?->name, $i->product?->unit, (float) $i->quantity,
+            'items'     => $r->items->map(fn ($i) => [$i->fullName(), $i->product?->unit, (float) $i->quantity,
                 $i->unit_price !== null ? (float) $i->unit_price : null, (float) $i->discount_percent, $i->subtotal !== null ? (float) $i->subtotal : null])->all(),
             'amount'    => (float) $r->amount,
             'currency'  => $r->currency,
@@ -48,28 +52,54 @@ final class FinanceDocumentPdf
         ]);
     }
 
-    /** Solicitud de cotización al proveedor (sisgere CRsolcoti): ítems sin precios y condiciones pedidas */
-    public static function quoteRequest(\App\Modules\Finance\Models\QuoteRequest $q): string
+    /** Lo que se le pide a un proveedor, tal como se envía: cambios posteriores no alteran su solicitud */
+    public static function quoteSnapshot(Requisition $r, Supplier $supplier, ?User $author): array
+    {
+        $legal = Signatory::withoutGlobalScopes()->where('tenant_id', $r->tenant_id)->where('is_active', true)->where('is_legal_representative', true)->with('user')->first();
+
+        return [
+            'requisition'   => $r->code(),
+            'delivery_mode' => $r->delivery_mode,
+            'delivery_place' => $r->delivery_mode === 'delivery' ? $r->delivery_place : null,
+            'payment_terms' => $r->quote_payment_terms,
+            'notes'         => $r->quote_notes,
+            'supplier'      => $supplier->only(['name', 'ruc', 'address', 'phone', 'email']),
+            'items'         => $r->items->map(fn ($i) => ['kind' => $i->kind, 'name' => $i->parts()[0], 'detail' => $i->parts()[1],
+                'unit' => $i->product?->unit, 'quantity' => (float) $i->quantity, 'reference' => $i->justification])->all(),
+            'prepared_by'   => ['id' => $author?->id, 'name' => $author?->full_name],
+            'authorized_by' => ['id' => $legal?->user_id, 'name' => $legal?->user?->full_name],
+        ];
+    }
+
+    /**
+     * Solicitud de cotización con el formato de sisgere (CRsolcoti): elaborado por (quien la hizo), autorizado
+     * por (representante legal) con sus firmas de Apoderados y firmas, y recibido por (a mano).
+     */
+    public static function quoteRequest(QuoteRequest $q): string
     {
         $q->loadMissing(['requisition.items.product', 'requisition.tenant', 'supplier']);
-        $r = $q->requisition;
+        // Las emitidas antes de guardar la copia se arman con los datos actuales
+        $s = $q->snapshot ?? ['prepared_by' => ['id' => null, 'name' => $q->sent_by]] + self::quoteSnapshot($q->requisition, $q->supplier, null);
+        $sign = fn (array $person) => [$person['name'], $person['id'] ? Signatory::withoutGlobalScopes()
+            ->where('tenant_id', $q->tenant_id)->where('user_id', $person['id'])->first()?->signatureDataUri() : null];
 
-        return self::render([
-            'title'     => 'SOLICITUD DE COTIZACIÓN',
-            'number'    => $q->code,
-            'date'      => $q->created_at?->timezone(tenant_timezone())->format('d/m/Y'),
-            'tenant'    => $r->tenant,
-            'supplier'  => $q->supplier,
-            'rows'      => [
-                ['Requerimiento', $r->code()], ['Detalle', $r->detail], ['Placa', $r->plate],
-                ['Entrega', ['pickup' => 'Recojo en tienda', 'delivery' => 'Entrega a domicilio'][$r->delivery_mode] ?? null], ['Lugar de entrega', $r->delivery_place],
-                ['Condición de pago', $r->quote_payment_terms], ['Observación', $r->quote_notes],
-            ],
-            'items'     => $r->items->map(fn ($i) => [$i->product?->name, $i->product?->unit, (float) $i->quantity])->all(),
-            'amount'    => null,
-            'currency'  => null,
-            'signature' => null,
-        ]);
+        return self::pdf(view('finance.quote-request', [
+            's' => $s, 'number' => $q->code, 'date' => $q->created_at?->timezone(tenant_timezone())->format('d/m/Y'),
+            'tenant' => $q->requisition->tenant, 'logo' => self::logo($q->requisition->tenant),
+            'signs' => ['Elaborado por' => $sign($s['prepared_by']), 'Autorizado por' => $sign($s['authorized_by'])],
+        ])->render());
+    }
+
+    /** Logo de la empresa (nunca el de la plataforma) como data URI */
+    private static function logo(?Tenant $tenant): ?string
+    {
+        $path = $tenant?->logo_path;
+        $disk = \Illuminate\Support\Facades\Storage::disk('public');
+        if (! $path || ! in_array(strtolower(pathinfo($path, PATHINFO_EXTENSION)), ['png', 'jpg', 'jpeg', 'webp'], true) || ! $disk->exists($path)) {
+            return null;
+        }
+
+        return 'data:' . $disk->mimeType($path) . ';base64,' . base64_encode($disk->get($path));
     }
 
     public static function paymentOrder(PaymentInstallment $p): string
@@ -123,8 +153,12 @@ final class FinanceDocumentPdf
     private static function render(array $data): string
     {
         $settings = TenantSetting::forTenant($data['tenant']);
-        $html = view('finance.document', $data + ['company' => $settings->tradeName(), 'color' => $settings->primaryColor()])->render();
 
+        return self::pdf(view('finance.document', $data + ['company' => $settings->tradeName(), 'color' => $settings->primaryColor(), 'logo' => self::logo($data['tenant'])])->render());
+    }
+
+    private static function pdf(string $html): string
+    {
         $options = new Options();
         $options->setIsRemoteEnabled(false);
         $options->setIsPhpEnabled(false);

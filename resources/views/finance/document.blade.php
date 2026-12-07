@@ -23,6 +23,7 @@
     <table class="head">
         <tr>
             <td>
+                @if ($logo ?? null)<img src="{{ $logo }}" alt="" style="max-height: 48px; max-width: 180px; margin-bottom: 4px;"><br>@endif
                 <strong style="font-size: 14px;">{{ $company }}</strong><br>
                 <span class="muted">RUC {{ $tenant?->ruc ?? '—' }} · {{ $tenant?->address }}</span>
             </td>

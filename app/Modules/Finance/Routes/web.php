@@ -57,9 +57,12 @@ Route::middleware(['auth', 'web.tenant', 'can:requisitions.create'])->prefix('re
         Route::post('/{id}/quotations', [RequisitionWebController::class, 'storeQuotation'])->name('quotations.store')->whereNumber('id');
         Route::delete('/{id}/quotations/{quotation}', [RequisitionWebController::class, 'destroyQuotation'])->name('quotations.destroy')
             ->whereNumber(['id', 'quotation']);
+        Route::put('/{id}/items', [RequisitionWebController::class, 'updateItems'])->name('items.update')->whereNumber('id');
         Route::post('/{id}/order', [RequisitionWebController::class, 'order'])->name('order')->whereNumber('id');
         Route::post('/{id}/quote-requests', [RequisitionWebController::class, 'sendQuoteRequests'])->name('quote-requests.store')->whereNumber('id')->middleware('throttle:20,1');
         Route::get('/{id}/quote-requests/{quoteRequest}/pdf', [RequisitionWebController::class, 'quoteRequestPdf'])->name('quote-requests.pdf')->whereNumber(['id', 'quoteRequest']);
+        Route::post('/{id}/quote-requests/{quoteRequest}/signed', [RequisitionWebController::class, 'signedQuoteRequest'])->name('quote-requests.signed')->whereNumber(['id', 'quoteRequest'])->middleware('throttle:20,1');
+        Route::get('/{id}/quote-requests/{quoteRequest}/signed', [RequisitionWebController::class, 'signedQuoteRequestFile'])->name('quote-requests.signed.file')->whereNumber(['id', 'quoteRequest']);
     });
 });
 

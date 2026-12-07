@@ -11,9 +11,9 @@ class QuoteRequest extends Model
 {
     use BelongsToTenant;
 
-    protected $fillable = ['tenant_id', 'requisition_id', 'supplier_id', 'code', 'emailed_at', 'sent_by'];
+    protected $fillable = ['tenant_id', 'requisition_id', 'supplier_id', 'code', 'snapshot', 'signed_path', 'emailed_at', 'sent_by'];
 
-    protected $casts = ['emailed_at' => 'datetime'];
+    protected $casts = ['emailed_at' => 'datetime', 'snapshot' => 'array'];
 
     public function requisition(): BelongsTo
     {

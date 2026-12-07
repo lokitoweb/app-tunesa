@@ -1,8 +1,9 @@
 <script setup>
 import { ref, computed } from 'vue';
-import axios from 'axios';
 import { Link, useForm } from '@inertiajs/vue3';
 import AppLayout from '@/Modules/Core/Layouts/AppLayout.vue';
+import DeliveryPlace from '@/Modules/Finance/Components/DeliveryPlace.vue';
+import ItemLines from '@/Modules/Finance/Components/ItemLines.vue';
 
 const props = defineProps({
     requisition: { type: Object, required: true },
@@ -32,45 +33,13 @@ const form = useForm({
     vehicle_id: props.requisition.vehicle_id ?? '',
     is_express: !!props.requisition.is_express,
     amount: props.requisition.amount ?? '',
-    items: props.requisition.items.length ? props.requisition.items : [{ product: '', unit: 'UNIDAD (BIENES)', quantity: 1, justification: '' }],
+    items: props.requisition.items,
 });
-
-const unitByProduct = Object.fromEntries(props.products.map((p) => [p.name, p.unit]));
-
-function addItem() {
-    form.items.push({ product: '', unit: 'UNIDAD (BIENES)', quantity: 1, justification: '' });
-}
-
-// Ítems desde Excel (sisgere FrmEXCEL): reemplaza las líneas vacías y agrega el resto
-const importing = ref(false);
-const importError = ref('');
-async function importItems(event) {
-    const file = event.target.files[0];
-    event.target.value = '';
-    if (!file) return;
-    importing.value = true;
-    importError.value = '';
-    try {
-        const data = new FormData();
-        data.append('file', file);
-        const res = await axios.post('/requisitions/items/parse', data);
-        form.items = [...form.items.filter((i) => i.product.trim() !== ''), ...res.data.items].slice(0, 100);
-    } catch (e) {
-        importError.value = e.response?.data?.errors?.file?.[0] || e.response?.data?.message || 'No se pudo leer el archivo.';
-    } finally {
-        importing.value = false;
-    }
-}
-
-// Un producto conocido trae su unidad
-function onProduct(item) {
-    if (unitByProduct[item.product]) item.unit = unitByProduct[item.product];
-}
 
 // Agencia del maestro de sedes (sisgere ComboBox11): su dirección llena la sede y el lugar de entrega
 function onAgency() {
     const branch = props.branches.find((b) => b.name === form.agency);
-    if (branch?.address) form.site = form.delivery_place = branch.address;
+    if (branch?.address) { form.site = branch.address; form.delivery_place = branch.place; }
     if (!people.value.some((c) => c.id === form.requester_id)) { form.requester_id = ''; form.email = ''; }
 }
 
@@ -92,6 +61,7 @@ function onCollaborator() {
 }
 
 function submit() {
+    form.items = form.items.filter((i) => i.product.trim() !== '');
     form.transform((d) => ({ ...d, vehicle_id: d.vehicle_id || null, requester_id: d.requester_id || null, requested_by: d.requester_id || savedName ? d.requested_by : '', area: d.requester_id || savedName ? d.area : '' }));
     if (editing) form.put(`/requisitions/${props.requisition.id}`);
     else form.post('/requisitions');
@@ -106,7 +76,7 @@ const err = (k) => form.errors[k];
             <Link :href="editing ? `/requisitions/${requisition.id}` : '/requisitions'" class="btn btn-light" title="Volver"><i class="bi bi-arrow-left"></i></Link>
             <div>
                 <h1 class="h4 fw-bold mb-0">{{ editing ? `Editar ${requisition.code}` : 'Nuevo requerimiento' }}</h1>
-                <p class="text-body-secondary small mb-0">Lo revisa gerencia; luego logística cotiza y emite la orden.</p>
+                <p class="text-body-secondary small mb-0">Lo revisa gerencia; luego logística detalla los productos, cotiza y emite la orden.</p>
             </div>
         </div>
 
@@ -154,7 +124,7 @@ const err = (k) => form.errors[k];
                     </div>
                     <div class="col-sm-6">
                         <label class="form-label small fw-semibold" for="rq-site">Sede requerimiento</label>
-                        <input id="rq-site" v-model="form.site" class="form-control" maxlength="100" />
+                        <input id="rq-site" v-model="form.site" class="form-control" maxlength="255" />
                     </div>
                     <div class="col-sm-6">
                         <label class="form-label small fw-semibold" for="rq-by">Colaborador *</label>
@@ -179,8 +149,7 @@ const err = (k) => form.errors[k];
                     </div>
                     <div class="col-12">
                         <label class="form-label small fw-semibold" for="rq-delivery">Lugar Entrega</label>
-                        <input id="rq-delivery" v-model="form.delivery_place" class="form-control" maxlength="100" list="rq-addresses" />
-                        <datalist id="rq-addresses"><option v-for="b in branches.filter((x) => x.address)" :key="b.name" :value="b.address" /></datalist>
+                        <DeliveryPlace id="rq-delivery" v-model="form.delivery_place" :addresses="branches.filter((b) => b.place)" :error="err('delivery_place')" />
                     </div>
                     <div class="col-12">
                         <label class="form-label small fw-semibold" for="rq-detail">Glosa *</label>
@@ -224,49 +193,11 @@ const err = (k) => form.errors[k];
             </div>
 
             <div class="card shadow-sm mb-3">
-                <div class="card-header bg-transparent d-flex justify-content-between align-items-center">
-                    <span class="fw-semibold">Productos o servicios</span>
-                    <div class="d-flex flex-wrap gap-2 align-items-center">
-                        <a href="/requisitions/items/template" class="small">Plantilla</a>
-                        <label class="btn btn-sm btn-outline-success mb-0" :class="{ disabled: importing }">
-                            <span v-if="importing" class="spinner-border spinner-border-sm me-1"></span><i v-else class="bi bi-file-earmark-excel me-1"></i>Importar Excel
-                            <input type="file" accept=".xlsx,.xls,.csv" class="d-none" aria-label="Importar ítems desde Excel" @change="importItems" />
-                        </label>
-                        <button type="button" class="btn btn-sm btn-outline-primary" @click="addItem"><i class="bi bi-plus-lg me-1"></i>Agregar línea</button>
-                    </div>
+                <div class="card-header bg-transparent">
+                    <span class="fw-semibold">Productos y servicios{{ form.is_express ? ' *' : '' }}</span>
+                    <span v-if="!form.is_express" class="small text-body-secondary d-block">Opcional: si solo escribes la glosa, logística los detalla después de la aprobación.</span>
                 </div>
-                <div class="card-body">
-                    <div v-if="importError" class="alert alert-danger py-2 small">{{ importError }}</div>
-                    <div v-if="err('items')" class="alert alert-danger py-2 small">{{ err('items') }}</div>
-                    <datalist id="rq-products"><option v-for="p in products" :key="p.name" :value="p.name" /></datalist>
-                    <!-- Columnas de la grilla de sisgere: DESCRIPCION, UNID MED, CANT., PLACA / REF. -->
-                    <div class="row g-2 small fw-semibold text-body-secondary d-none d-md-flex mb-1">
-                        <div class="col-md-5">DESCRIPCIÓN</div><div class="col-md-2">UNID MED</div><div class="col-md-2">CANT.</div><div class="col-md-2">PLACA / REF.</div>
-                    </div>
-                    <div v-for="(item, i) in form.items" :key="i" class="row g-2 align-items-start mb-2 pb-2 border-bottom">
-                        <div class="col-md-5">
-                            <input v-model="item.product" list="rq-products" class="form-control form-control-sm" :class="{ 'is-invalid': err(`items.${i}.product`) }" placeholder="Descripción" aria-label="Descripción" maxlength="100" @change="onProduct(item)" />
-                            <div class="invalid-feedback">{{ err(`items.${i}.product`) }}</div>
-                        </div>
-                        <div class="col-8 col-md-2">
-                            <select v-model="item.unit" class="form-select form-select-sm" aria-label="Unid. med.">
-                                <option v-for="u in options.units" :key="u" :value="u">{{ u }}</option>
-                            </select>
-                        </div>
-                        <div class="col-4 col-md-2">
-                            <input v-model="item.quantity" type="number" min="0" step="any" class="form-control form-control-sm" :class="{ 'is-invalid': err(`items.${i}.quantity`) }" aria-label="Cant." />
-                            <div class="invalid-feedback">{{ err(`items.${i}.quantity`) }}</div>
-                        </div>
-                        <div class="col-10 col-md-2">
-                            <input v-model="item.justification" class="form-control form-control-sm" placeholder="Placa / Ref." aria-label="Placa / Ref." maxlength="100" />
-                        </div>
-                        <div class="col-2 col-md-1 text-end">
-                            <button type="button" class="btn btn-sm btn-link text-danger" title="Quitar línea" :disabled="form.items.length === 1" @click="form.items.splice(i, 1)">
-                                <i class="bi bi-x-lg"></i>
-                            </button>
-                        </div>
-                    </div>
-                </div>
+                <div class="card-body"><ItemLines :items="form.items" :products="products" :units="options.units" :errors="form.errors" /></div>
             </div>
 
             <div class="d-flex justify-content-end gap-2">

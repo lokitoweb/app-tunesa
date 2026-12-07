@@ -162,7 +162,7 @@ class InventoryWebController extends Controller
             'branch_id'          => ['required', Rule::exists('branches', 'id')->where('tenant_id', $tenant)->whereNull('deleted_at')],
             'date'               => ['required', 'date', 'before_or_equal:today'],
             'items'              => ['required', 'array', 'min:1'],
-            'items.*.id'         => ['required', 'integer', Rule::in($r->items->pluck('id')->all())],
+            'items.*.id'         => ['required', 'integer', Rule::in($r->items->where('kind', 'product')->pluck('id')->all())],
             'items.*.quantity'   => ['required', 'numeric', 'min:0', 'max:99999999'],
             'items.*.unit_cost'  => ['required', 'numeric', 'min:0', 'max:99999999'],
         ], [], ['branch_id' => 'el almacén', 'items.*.quantity' => 'la cantidad', 'items.*.unit_cost' => 'el costo unitario']);
@@ -188,7 +188,7 @@ class InventoryWebController extends Controller
             }
             abort_unless($count, 422, 'Indica la cantidad recibida de al menos un producto.');
 
-            if ($r->items()->whereColumn('received_quantity', '<', 'quantity')->doesntExist()) {
+            if ($r->items()->where('kind', 'product')->whereColumn('received_quantity', '<', 'quantity')->doesntExist()) {
                 $r->update(['received_at' => now()]);
             }
 
