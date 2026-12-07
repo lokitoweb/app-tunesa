@@ -48,14 +48,14 @@ final class FinanceDocumentPdf
                 'taxable' => (float) $r->taxable_amount, 'igv' => (float) $r->igv_amount, 'rate' => (float) $r->igv_rate,
                 'includes_igv' => (bool) $r->prices_include_igv,
             ] : null,
-            'signature' => self::signature($r->reviewed_by_id, 'Aprobado por'),
+            'signature' => $r->reviewed_by_id ? self::legalSignature($r->tenant_id, $r->legal_signer_id) : null,
         ]);
     }
 
     /** Lo que se le pide a un proveedor, tal como se envía: cambios posteriores no alteran su solicitud */
     public static function quoteSnapshot(Requisition $r, Supplier $supplier, ?User $author): array
     {
-        $legal = Signatory::withoutGlobalScopes()->where('tenant_id', $r->tenant_id)->where('is_active', true)->where('is_legal_representative', true)->with('user')->first();
+        $legal = Signatory::legalFor($r->tenant_id);
 
         return [
             'requisition'   => $r->code(),
@@ -72,21 +72,21 @@ final class FinanceDocumentPdf
     }
 
     /**
-     * Solicitud de cotización con el formato de sisgere (CRsolcoti): elaborado por (quien la hizo), autorizado
-     * por (representante legal) con sus firmas de Apoderados y firmas, y recibido por (a mano).
+     * Solicitud de cotización con el formato de sisgere (CRsolcoti): elaborado por (solo el nombre de quien la
+     * hizo), autorizado por (representante legal, con su firma) y recibido por (a mano).
      */
     public static function quoteRequest(QuoteRequest $q): string
     {
         $q->loadMissing(['requisition.items.product', 'requisition.tenant', 'supplier']);
         // Las emitidas antes de guardar la copia se arman con los datos actuales
         $s = $q->snapshot ?? ['prepared_by' => ['id' => null, 'name' => $q->sent_by]] + self::quoteSnapshot($q->requisition, $q->supplier, null);
-        $sign = fn (array $person) => [$person['name'], $person['id'] ? Signatory::withoutGlobalScopes()
-            ->where('tenant_id', $q->tenant_id)->where('user_id', $person['id'])->first()?->signatureDataUri() : null];
+        $legalId = $s['authorized_by']['id'];
 
         return self::pdf(view('finance.quote-request', [
             's' => $s, 'number' => $q->code, 'date' => $q->created_at?->timezone(tenant_timezone())->format('d/m/Y'),
             'tenant' => $q->requisition->tenant, 'logo' => self::logo($q->requisition->tenant),
-            'signs' => ['Elaborado por' => $sign($s['prepared_by']), 'Autorizado por' => $sign($s['authorized_by'])],
+            'signs' => ['Elaborado por' => [$s['prepared_by']['name'], null],
+                'Autorizado por' => [$s['authorized_by']['name'], $legalId ? self::legalSignature($q->tenant_id, $legalId)['image'] : null]],
         ])->render());
     }
 
@@ -128,7 +128,7 @@ final class FinanceDocumentPdf
             'items'     => [],
             'amount'    => round((float) $p->amount - (float) $p->paid_amount, 2),
             'currency'  => $r->currency,
-            'signature' => self::signature($p->authorized_by_id, 'Autorizado por'),
+            'signature' => $p->authorized_by_id ? self::legalSignature($p->tenant_id, $p->legal_signer_id) : null,
         ]);
     }
 
@@ -138,16 +138,19 @@ final class FinanceDocumentPdf
         return ($currency === 'USD' ? 'US$' : ($currency === 'EUR' ? '€' : 'S/')) . ' ' . number_format((float) $amount, 2, '.', ',');
     }
 
-    /** Firma del apoderado (si el usuario lo es) o solo el nombre de quien aprobó */
-    private static function signature(?int $userId, string $label): ?array
+    /**
+     * Firma del representante legal: el que quedó en el documento o, si no tiene, el vigente de la empresa.
+     * Sin firma cargada (o sin representante designado) queda el espacio para firmar a mano.
+     */
+    private static function legalSignature(int $tenantId, ?int $userId): array
     {
-        if (! $userId) {
-            return null;
-        }
-        $signatory = Signatory::with('user')->where('user_id', $userId)->first();
-        $user = $signatory?->user ?? \App\Modules\Core\Models\User::find($userId);
+        $signatory = $userId
+            ? Signatory::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('user_id', $userId)->first()
+            : Signatory::legalFor($tenantId);
+        // Aunque la persona ya no esté en la empresa, el documento conserva su nombre
+        $user = User::withoutGlobalScopes()->find($signatory?->user_id ?? $userId);
 
-        return ['label' => $label, 'name' => $user?->full_name, 'position' => $signatory?->position, 'image' => $signatory?->signatureDataUri()];
+        return ['label' => 'Representante legal', 'name' => $user?->full_name, 'position' => $signatory?->position, 'image' => $signatory?->signatureDataUri()];
     }
 
     private static function render(array $data): string

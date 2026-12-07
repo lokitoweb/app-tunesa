@@ -186,7 +186,7 @@ class TreasuryWebController extends Controller
         return back()->with('success', "{$rows->count()} pagos autorizados: tesorería ya puede pagarlos.");
     }
 
-    /** Orden de pago (OP) en PDF con la firma de quien la autorizó */
+    /** Orden de pago (OP) en PDF con la firma del representante legal (ya autorizada) */
     public function paymentOrderPdf(int $id): HttpResponse
     {
         $p = PaymentInstallment::with('requisition')->findOrFail($id);

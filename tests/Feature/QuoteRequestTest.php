@@ -128,7 +128,7 @@ class QuoteRequestTest extends TestCase
         $this->assertSame([$logistics->full_name, $manager->full_name], [$qa->snapshot['prepared_by']['name'], $qa->snapshot['authorized_by']['name']]);
         $this->assertSame($place, $r->fresh()->delivery_place);
 
-        // Formato de sisgere: datos del proveedor, entrega marcada y las firmas guardadas de quien elabora y del representante legal
+        // Formato de sisgere: datos del proveedor, entrega marcada y solo la firma del representante legal (la de quien elabora no sale)
         $this->get("/requisitions/{$r->id}/quote-requests/{$qa->id}/pdf")->assertOk();
         $sign = fn () => UploadedFile::fake()->image('firma.png', 100, 40)->store("finance/{$acme->id}/signatures", 'private');
         Signatory::withoutGlobalScopes()->where('user_id', $manager->id)->update(['signature_path' => $sign()]);
@@ -139,7 +139,8 @@ class QuoteRequestTest extends TestCase
         });
         $this->get("/requisitions/{$r->id}/quote-requests/{$qa->id}/pdf")->assertOk();
         $this->assertStringContainsString('044111', $html);
-        $this->assertSame(2, substr_count($html, 'data:image/png;base64,'));
+        $this->assertSame(1, substr_count($html, 'data:image/png;base64,'));
+        $this->assertStringContainsString('"Elaborado por":["' . $logistics->full_name . '",null]', $html);
         // La firma de logística no la convierte en aprobadora
         $this->get("/requisitions/{$r->id}")->assertInertia(fn ($p) => $p->where('requisition.approvers', [$manager->full_name . ' · Gerente']));
 

@@ -20,8 +20,8 @@ use Inertia\Inertia;
 use Inertia\Response;
 
 /**
- * Apoderados y gerentes con firma escaneada: la firma se estampa en la OC/OS que aprueban y
- * en la OP que autorizan. "Autoriza pagos" los hace la persona designada por la empresa.
+ * Apoderados y gerentes: quién valida requerimientos, quién autoriza pagos y quién es el representante
+ * legal, el único que firma la solicitud de cotización, la OC/OS y la OP.
  * Un usuario = un apoderado (se vincula a la cuenta que ya existe, sin duplicar personas).
  */
 class SignatoryWebController extends Controller

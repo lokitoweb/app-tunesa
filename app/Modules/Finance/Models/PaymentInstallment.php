@@ -29,6 +29,16 @@ class PaymentInstallment extends Model
         return $this->belongsTo(Requisition::class);
     }
 
+    /** La OP queda con el representante legal del día en que se autoriza; sin autorización no lleva firma */
+    protected static function booted(): void
+    {
+        static::saving(function (self $p) {
+            if ($p->isDirty('authorized_at')) {
+                $p->legal_signer_id = $p->authorized_at ? Signatory::legalFor($p->tenant_id ?? current_tenant_id_or_null())?->user_id : null;
+            }
+        });
+    }
+
     public function cancellations(): HasMany
     {
         return $this->hasMany(PaymentCancellation::class);

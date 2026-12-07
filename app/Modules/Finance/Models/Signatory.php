@@ -8,9 +8,9 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
- * Apoderado / gerente de la empresa con su firma escaneada (archivo privado). Su firma se
- * estampa en la OC/OS que aprueba y en la OP que autoriza; can_authorize lo hace "la persona
- * designada" para autorizar pagos (desde el panel o la app).
+ * Apoderado / gerente de la empresa. Validar requerimientos (can_approve) y autorizar pagos (can_authorize,
+ * desde el panel o la app) se hace en el sistema; en el papel de compras y pagos (solicitud de cotización,
+ * OC/OS y OP) firma solo el representante legal. La firma escaneada es un archivo privado.
  */
 class Signatory extends Model
 {
@@ -32,6 +32,12 @@ class Signatory extends Model
     public static function activeFor(?int $userId): ?self
     {
         return $userId ? static::where('user_id', $userId)->where('is_active', true)->first() : null;
+    }
+
+    /** Representante legal vigente de la empresa: el único que firma los documentos de compras y pagos */
+    public static function legalFor(?int $tenantId): ?self
+    {
+        return static::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('is_active', true)->where('is_legal_representative', true)->with('user')->first();
     }
 
     /** ¿Puede autorizar órdenes de pago? */

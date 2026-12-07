@@ -93,6 +93,16 @@ class Requisition extends Model
         'advance_amount' => 'decimal:2',
     ];
 
+    /** La OC/OS queda con el representante legal del día en que se emite */
+    protected static function booted(): void
+    {
+        static::saving(function (self $r) {
+            if ($r->isDirty('ordered_at')) {
+                $r->legal_signer_id = $r->ordered_at ? Signatory::legalFor($r->tenant_id ?? current_tenant_id_or_null())?->user_id : null;
+            }
+        });
+    }
+
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);

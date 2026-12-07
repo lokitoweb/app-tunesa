@@ -41,7 +41,7 @@ function submit() {
         <header class="page-head">
             <div class="page-head-text">
                 <h1 class="page-title">Apoderados y firmas</h1>
-                <p class="page-subtitle">Su firma se estampa en la OC/OS que aprueban, en la OP que autorizan y en la solicitud de cotización (quien la elabora y el representante legal). Aquí se designa quién valida los requerimientos, quién es el representante legal y quién autoriza los pagos de la empresa.</p>
+                <p class="page-subtitle">Designa quién valida los requerimientos, quién autoriza los pagos y quién es el representante legal. Validar y autorizar se hace en el sistema; la solicitud de cotización, la OC/OS y la orden de pago llevan solo la firma del representante legal.</p>
             </div>
             <div class="page-actions">
                 <button type="button" class="btn btn-primary" @click="open()"><i class="bi bi-plus-lg me-1"></i>Designar apoderado</button>
@@ -75,7 +75,8 @@ function submit() {
                             <td data-label="Cargo">{{ s.position }} <span v-if="s.is_legal_representative" class="status-pill tone-brand ms-1">Representante legal</span> <span v-if="!s.is_active" class="status-pill tone-neutral ms-1">Inactivo</span></td>
                             <td data-label="Firma">
                                 <span v-if="s.has_signature" class="signature-box"><img :src="`/signatories/${s.id}/signature`" alt="Firma" /></span>
-                                <span v-else class="status-pill tone-amber">Sin firma</span>
+                                <span v-else-if="s.is_legal_representative" class="status-pill tone-amber">Falta su firma</span>
+                                <span v-else class="cell-sub">No requiere</span>
                             </td>
                             <td data-label="Valida requerimientos">
                                 <span v-if="s.can_approve" class="status-pill tone-emerald"><i class="bi bi-check2-circle"></i>Valida</span>
@@ -92,7 +93,7 @@ function submit() {
                                 <div class="dash-empty">
                                     <span class="dash-empty-icon"><i class="bi bi-pen"></i></span>
                                     <p class="dash-empty-title">Aún no hay apoderados</p>
-                                    <p class="dash-empty-text">Designa quién firma las órdenes y quién autoriza los pagos.</p>
+                                    <p class="dash-empty-text">Designa al representante legal, quién valida los requerimientos y quién autoriza los pagos.</p>
                                 </div>
                             </td>
                         </tr>
@@ -101,7 +102,7 @@ function submit() {
             </div>
         </section>
 
-        <AppModal :show="showForm" :title="form.id ? 'Editar apoderado' : 'Designar apoderado'" subtitle="Para quien elabora las solicitudes de cotización basta subir su firma, sin activar los permisos de abajo." :busy="form.processing" @close="showForm = false">
+        <AppModal :show="showForm" :title="form.id ? 'Editar apoderado' : 'Designar apoderado'" :busy="form.processing" @close="showForm = false">
             <form id="sig-form" class="row g-3" novalidate @submit.prevent="submit">
                 <div v-if="!form.id" class="col-12">
                     <label class="form-label" for="s-user">Persona *</label>
@@ -118,9 +119,10 @@ function submit() {
                     <div class="invalid-feedback">{{ form.errors.position }}</div>
                 </div>
                 <div class="col-12">
-                    <label class="form-label" for="s-sig">Firma escaneada (PNG o JPG, máx. 2 MB){{ form.id ? ' — reemplaza la actual' : '' }}</label>
+                    <label class="form-label" for="s-sig">Firma escaneada (PNG o JPG, máx. 2 MB){{ signatories.find((s) => s.id === form.id)?.has_signature ? ' — reemplaza la actual' : '' }}</label>
                     <input id="s-sig" ref="fileInput" type="file" accept="image/png,image/jpeg" class="form-control" :class="{ 'is-invalid': form.errors.signature }" @input="form.signature = $event.target.files[0]" />
                     <div class="invalid-feedback">{{ form.errors.signature }}</div>
+                    <div class="form-text">{{ form.is_legal_representative ? 'Saldrá en la solicitud de cotización, la OC/OS y la orden de pago. Mejor en PNG con fondo blanco o transparente.' : 'No sale en compras ni pagos. Súbela solo si RR. HH. elige a esta persona para firmar liquidaciones, CTS o constancias.' }}</div>
                 </div>
                 <div class="col-12">
                     <div class="form-check form-switch mb-2">
@@ -130,7 +132,7 @@ function submit() {
                     </div>
                     <div class="form-check form-switch mb-2">
                         <input id="s-legal" v-model="form.is_legal_representative" class="form-check-input" type="checkbox" role="switch" />
-                        <label class="form-check-label small" for="s-legal">Representante legal (uno por empresa)</label>
+                        <label class="form-check-label small" for="s-legal">Representante legal: firma los documentos de compras y pagos (uno por empresa)</label>
                     </div>
                     <div class="form-check form-switch mb-2">
                         <input id="s-auth" v-model="form.can_authorize" class="form-check-input" type="checkbox" role="switch" />

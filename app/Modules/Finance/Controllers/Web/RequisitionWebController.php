@@ -410,7 +410,7 @@ class RequisitionWebController extends Controller
         return PrivateFile::response(self::DISK, $this->visible($request)->findOrFail($id)->attachments['request'] ?? null);
     }
 
-    /** OC/OS en PDF con la firma de quien aprobó */
+    /** OC/OS en PDF con la firma del representante legal */
     public function orderPdf(Request $request, int $id): HttpResponse
     {
         $r = $this->visible($request)->findOrFail($id);
@@ -565,7 +565,7 @@ class RequisitionWebController extends Controller
             $this->audit->log('requisition.advance_applied', $r, ['order' => $number, 'amount' => $advance, 'advances' => $advances->modelKeys()]);
         }
 
-        // La OC/OS en PDF (con la firma de quien aprobó) al correo del proveedor, por el SMTP de la empresa
+        // La OC/OS en PDF (con la firma del representante legal) al correo del proveedor, por el SMTP de la empresa
         $r->refresh()->load('supplier');
         if ($r->supplier?->email) {
             rescue(fn () => Notification::route('mail', $r->supplier->email)->notify(new SupplierDocument(

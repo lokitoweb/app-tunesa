@@ -9,6 +9,7 @@ use App\Modules\Finance\Models\PaymentInstallment;
 use App\Modules\Finance\Models\Product;
 use App\Modules\Finance\Models\Requisition;
 use App\Modules\Finance\Models\Signatory;
+use App\Modules\Finance\Services\FinanceDocumentPdf;
 use App\Modules\Finance\Models\StockMovement;
 use App\Modules\Finance\Models\Supplier;
 use App\Modules\Finance\Models\Vehicle;
@@ -191,6 +192,55 @@ class LogisticsTraceTest extends TestCase
         $other = Vehicle::withoutGlobalScopes()->create(['tenant_id' => $acme->id, 'plate' => 'OTR-111', 'type' => 'BUS']);
         $this->delete("/vehicles/{$vehicle->id}");
         $this->put("/vehicles/{$other->id}", ['plate' => 'XYZ-987', 'type' => 'BUS'])->assertSessionHasErrors('plate');
+    }
+
+    /** Aprobar y autorizar es en el sistema; en el papel firma solo el representante legal de ese día */
+    public function test_orders_carry_only_the_legal_representative_signature(): void
+    {
+        Storage::fake('private');
+        $this->seedRoles();
+        $acme = $this->makeTenant('acme');
+        [$approver, $legal, $next] = [$this->makeUser($acme, 'manager'), $this->makeUser($acme, 'manager'), $this->makeUser($acme, 'manager')];
+        $sign = fn ($user, array $extra) => Signatory::withoutGlobalScopes()->create($extra + ['tenant_id' => $acme->id, 'user_id' => $user->id, 'position' => 'Gerente', 'is_active' => true,
+            'signature_path' => UploadedFile::fake()->image('f.png', 100, 40)->store('finance/signatures', 'private')]);
+        $sign($approver, ['can_approve' => true, 'can_authorize' => true]);
+
+        $signature = null;
+        view()->composer('finance.document', function ($view) use (&$signature) {
+            $signature = $view->getData()['signature'];
+        });
+        $order = fn (int $n) => Requisition::withoutGlobalScopes()->create(['tenant_id' => $acme->id, 'series' => '001', 'number' => $n, 'requested_at' => now(), 'detail' => 'Llantas', 'stage' => 'ordered',
+            'purchase_order_number' => "OC-{$n}", 'ordered_at' => now(), 'amount' => 100, 'amount_payable' => 100, 'currency' => 'PEN', 'installments' => 1, 'reviewed_by_id' => $approver->id]);
+
+        // Sin representante designado: espacio para firmar a mano, nunca la firma de quien aprobó
+        $old = $order(1);
+        FinanceDocumentPdf::order($old);
+        $this->assertSame(['Representante legal', null, null], [$signature['label'], $signature['name'], $signature['image']]);
+
+        $legalRow = $sign($legal, ['is_legal_representative' => true]);
+        $r = $order(2);
+        FinanceDocumentPdf::order($r);
+        $this->assertSame($legal->full_name, $signature['name']);
+        $this->assertNotNull($signature['image']);
+
+        // OP: sin firma hasta que la persona designada la autoriza; entonces sale la del representante legal
+        $p = PaymentInstallment::withoutGlobalScopes()->create(['tenant_id' => $acme->id, 'requisition_id' => $r->id, 'installment' => 1, 'due_date' => now(), 'amount' => 100, 'status' => 'pending', 'scheduled_for' => now()]);
+        FinanceDocumentPdf::paymentOrder($p);
+        $this->assertNull($signature);
+        app(TenantContext::class)->set($acme);
+        $p->authorizeBy($approver);
+        FinanceDocumentPdf::paymentOrder($p);
+        $this->assertSame($legal->full_name, $signature['name']);
+
+        // Cambia el representante: lo emitido conserva el suyo y lo nuevo sale con el nuevo
+        $legalRow->update(['is_legal_representative' => false, 'is_active' => false]);
+        $sign($next, ['is_legal_representative' => true]);
+        FinanceDocumentPdf::order($r->fresh());
+        $this->assertSame($legal->full_name, $signature['name']);
+        FinanceDocumentPdf::paymentOrder($p->fresh());
+        $this->assertSame($legal->full_name, $signature['name']);
+        FinanceDocumentPdf::order($order(3));
+        $this->assertSame($next->full_name, $signature['name']);
     }
 
     public function test_signatories_are_managed_by_admin_and_signature_is_private_image(): void
