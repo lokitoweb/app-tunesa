@@ -107,6 +107,18 @@ class QuoteRequestTest extends TestCase
         $this->get("/requisitions/{$r->id}")->assertInertia(fn ($p) => $p->where('can.items', true)->where('addresses.0.place', $place)
             ->where('requisition.items.0.product', 'LLANTA GOODYEAR')->where('requisition.items.0.detail', 'ARO 15')->where('requisition.items.2.kind', 'service'));
 
+        // Vista global del Super Admin: solo agencias, proveedores y productos de la empresa del requerimiento
+        app(TenantContext::class)->clear();
+        $other = $this->makeTenant('third');
+        $this->makeBranch($other, ['name' => 'AG. AJENA', 'address' => 'Lejos 1']);
+        Supplier::withoutGlobalScopes()->create(['tenant_id' => $other->id, 'name' => 'Ajeno', 'ruc' => '20666666666']);
+        Product::withoutGlobalScopes()->create(['tenant_id' => $other->id, 'name' => 'Ajeno']);
+        app(TenantContext::class)->clear();
+        $this->actingAs($this->makeUser(null, 'super_admin'))->get("/requisitions/{$r->id}")
+            ->assertInertia(fn ($p) => $p->has('addresses', 1)->has('suppliers', 2)->has('products', 3)->has('branches', 1));
+        app(TenantContext::class)->clear();
+        $this->actingAs($logistics);
+
         // Cada solicitud guarda lo que se envió: otra condición para B no cambia la de A
         $this->post("/requisitions/{$r->id}/quote-requests", $send)->assertSessionHasNoErrors();
         $this->post("/requisitions/{$r->id}/quote-requests", ['supplier_ids' => [$b->id], 'delivery_mode' => 'pickup', 'quote_payment_terms' => 'Contado'])->assertSessionHasNoErrors();

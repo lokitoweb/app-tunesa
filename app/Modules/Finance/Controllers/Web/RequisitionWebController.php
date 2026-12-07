@@ -239,7 +239,8 @@ class RequisitionWebController extends Controller
             ],
             'stages'      => Requisition::STAGES,
             // Con rubro: la solicitud de cotización filtra por él (sisgere MOSTRAR_proveedor_rubro)
-            'suppliers'   => Supplier::where('is_active', true)->with('bankAccounts:id,supplier_id,bank,account_number,account_type')
+            // Siempre los de la empresa del requerimiento, también en la vista global del Super Admin
+            'suppliers'   => Supplier::where('tenant_id', $r->tenant_id)->where('is_active', true)->with('bankAccounts:id,supplier_id,bank,account_number,account_type')
                 ->orderBy('name')->limit(1000)->get(['id', 'name', 'ruc', 'category']),
             'options'     => self::options(),
             'can'         => [
@@ -251,9 +252,9 @@ class RequisitionWebController extends Controller
                 'receive'  => $r->stage === 'ordered' && $r->purchase_order_number && ! $r->received_at && $user->hasPermission('inventory.manage'),
             ],
             // Para detallar lo que se cotiza y elegir a qué agencia lo entregan
-            'products'    => $user->hasPermission('purchasing.manage') ? Product::orderBy('name')->limit(1000)->get(['name', 'unit']) : [],
-            'addresses'   => $user->hasPermission('purchasing.manage') ? self::addresses() : [],
-            'branches'    => $user->hasPermission('inventory.manage') ? \App\Modules\Core\Models\Branch::orderBy('name')->get(['id', 'name']) : [],
+            'products'    => $user->hasPermission('purchasing.manage') ? Product::where('tenant_id', $r->tenant_id)->orderBy('name')->limit(1000)->get(['name', 'unit']) : [],
+            'addresses'   => $user->hasPermission('purchasing.manage') ? self::addresses($r->tenant_id) : [],
+            'branches'    => $user->hasPermission('inventory.manage') ? Branch::where('tenant_id', $r->tenant_id)->orderBy('name')->get(['id', 'name']) : [],
         ]);
     }
 
@@ -1019,9 +1020,9 @@ class RequisitionWebController extends Controller
         return filled($b->address) ? mb_substr("{$b->name} · {$b->address}", 0, 255) : null;
     }
 
-    private static function addresses(): \Illuminate\Support\Collection
+    private static function addresses(int $tenantId): \Illuminate\Support\Collection
     {
-        return Branch::where('is_active', true)->orderBy('name')->get(['name', 'address'])
+        return Branch::where('tenant_id', $tenantId)->where('is_active', true)->orderBy('name')->get(['name', 'address'])
             ->map(fn (Branch $b) => ['agency' => $b->name, 'place' => self::place($b)])->filter(fn ($a) => $a['place'])->values();
     }
 
