@@ -60,7 +60,7 @@ async function cancel() {
 }
 
 // ---------------------------------------------------------------- productos y servicios (los detalla logística)
-const lines = useForm({ items: [] });
+const lines = useForm({ items: [], classification: '' });
 const showItems = ref(false);
 function openItems() {
     lines.items = r.value.items.map((i) => ({ kind: i.kind, product: i.product, detail: i.detail || '', unit: i.unit, quantity: i.quantity, justification: i.justification || '' }));
@@ -322,7 +322,7 @@ function emitOrder() {
                     <div class="card-body">
                         <p class="mb-3" style="white-space: pre-line">{{ requisition.detail }}</p>
                         <dl class="row small mb-0">
-                            <dt class="col-sm-4 text-body-secondary fw-normal">Clasificación</dt><dd class="col-sm-8">{{ requisition.classification }}</dd>
+                            <dt class="col-sm-4 text-body-secondary fw-normal">Clasificación</dt><dd class="col-sm-8">{{ requisition.classification || 'La pone logística' }}</dd>
                             <dt class="col-sm-4 text-body-secondary fw-normal">Prioridad</dt><dd class="col-sm-8">{{ requisition.priority }}</dd>
                             <template v-if="requisition.plate"><dt class="col-sm-4 text-body-secondary fw-normal">Placa / km</dt><dd class="col-sm-8">{{ requisition.plate }} · {{ requisition.km || '—' }}</dd></template>
                             <template v-if="requisition.site"><dt class="col-sm-4 text-body-secondary fw-normal">Sede</dt><dd class="col-sm-8">{{ requisition.site }}</dd></template>
@@ -335,6 +335,14 @@ function emitOrder() {
                         <button v-if="!showItems" type="button" class="btn btn-sm btn-outline-primary" @click="openItems"><i class="bi bi-list-check me-1"></i>{{ requisition.items.length ? 'Cambiar' : 'Agregar' }} productos y servicios</button>
                     </div>
                     <form v-if="can.items && showItems" class="card-body border-top" novalidate @submit.prevent="saveItems">
+                        <div v-if="!requisition.classification" class="mb-3">
+                            <label class="form-label small fw-semibold" for="rq-class">Clasificación *</label>
+                            <select id="rq-class" v-model="lines.classification" class="form-select form-select-sm" :class="{ 'is-invalid': lines.errors.classification }">
+                                <option value="" disabled>Elige…</option>
+                                <option v-for="c in options.classifications" :key="c" :value="c">{{ c }}</option>
+                            </select>
+                            <div class="invalid-feedback">{{ lines.errors.classification }}</div>
+                        </div>
                         <ItemLines :items="lines.items" :products="products" :units="options.units" :errors="lines.errors" />
                         <div class="d-flex justify-content-end gap-2">
                             <button type="button" class="btn btn-sm btn-light" @click="showItems = false">Cancelar</button>

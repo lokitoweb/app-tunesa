@@ -48,6 +48,8 @@ import '../../features/payslips/presentation/payslips_screen.dart';
 import '../../features/requests/domain/models.dart' show LeaveType;
 import '../../features/requests/presentation/new_request_screen.dart';
 import '../../features/requests/presentation/requests_screen.dart';
+import '../../features/requisitions/presentation/new_requisition_screen.dart';
+import '../../features/requisitions/presentation/requisitions_screen.dart';
 import '../../features/team/presentation/approvals_screen.dart';
 import '../../features/treasury/presentation/payment_authorizations_screen.dart';
 import '../../features/splash/splash_screen.dart';
@@ -159,6 +161,8 @@ final routerProvider = Provider<GoRouter>((ref) {
           initialType: state.uri.queryParameters['type'] == null ? null : LeaveType.fromApi(state.uri.queryParameters['type']),
         ),
       ),
+      GoRoute(parentNavigatorKey: _rootKey, path: '/requisitions', builder: (_, _) => const RequisitionsScreen()),
+      GoRoute(parentNavigatorKey: _rootKey, path: '/requisitions/new', builder: (_, _) => const NewRequisitionScreen()),
       GoRoute(parentNavigatorKey: _rootKey, path: '/notifications', builder: (_, _) => const NotificationsScreen()),
       GoRoute(parentNavigatorKey: _rootKey, path: '/onboarding', builder: (_, _) => const OnboardingScreen()),
       GoRoute(parentNavigatorKey: _rootKey, path: '/ethics', builder: (_, _) => const EthicsHomeScreen()),

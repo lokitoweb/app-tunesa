@@ -40,6 +40,8 @@ class AppNotification {
           final int id => '/announcements/$id',
           null => '/announcements',
         },
+      // requisition.pending es para quien valida (se revisa en el panel)
+      'requisition' => type == 'requisition.pending' ? null : '/requisitions',
       'benefit' => '/benefits',
       'birthday' => '/birthdays',
       'company_document' => '/company-documents',

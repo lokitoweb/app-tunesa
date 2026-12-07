@@ -32,6 +32,7 @@ import 'package:tunesa_mobile/features/payslips/data/payslip_repository.dart';
 import 'package:tunesa_mobile/features/profile/data/profile_repository.dart';
 import 'package:tunesa_mobile/features/requests/data/leave_repository.dart';
 import 'package:tunesa_mobile/features/requests/domain/models.dart';
+import 'package:tunesa_mobile/features/requisitions/data/requisition_repository.dart';
 import 'package:tunesa_mobile/features/team/data/team_repository.dart';
 import 'package:tunesa_mobile/features/training/data/training_repository.dart';
 import 'package:tunesa_mobile/features/treasury/data/treasury_repository.dart';
@@ -294,6 +295,25 @@ void main() {
 
       final mine = await LeaveRepository(ana.api).list();
       expect(mine.items.firstWhere((r) => r.id == item.request.id).status, 'approved');
+    });
+  });
+
+  group('Requerimientos desde la app', () {
+    test('el supervisor lo pide solo con la glosa y lo ve en su lista; el colaborador sin permiso no', () async {
+      final supervisor = await _Session.shared('supervisor@empresa-demo.com', 'Supervisor2024!');
+      final repo = RequisitionRepository(supervisor.api);
+      final options = await repo.options();
+      expect(options.agencies, isNotEmpty);
+      final created = await repo.create(
+        detail: 'E2E requerimiento',
+        agency: options.agencies.first.name,
+        deliveryPlace: options.agencies.first.place,
+      );
+      expect(created.code, startsWith('RQ-'));
+      expect((await repo.list()).items.map((r) => r.id), contains(created.id));
+
+      final ana = await _Session.shared('ana.torres@empresa-demo.com', 'Employee2024!');
+      await expectLater(RequisitionRepository(ana.api).options(), throwsA(isA<ApiException>()));
     });
   });
 

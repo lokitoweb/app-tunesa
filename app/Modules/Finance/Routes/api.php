@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Finance\Controllers\Api\PaymentAuthorizationController;
+use App\Modules\Finance\Controllers\Api\RequisitionController;
 use App\Modules\Finance\Controllers\Api\SupplierController;
 use Illuminate\Support\Facades\Route;
 
@@ -14,4 +15,13 @@ Route::middleware(['api.tenant', 'permission:suppliers.view'])->prefix('supplier
 Route::middleware(['api.tenant'])->prefix('treasury/authorizations')->group(function () {
     Route::get('/', [PaymentAuthorizationController::class, 'index']);
     Route::post('{id}/authorize', [PaymentAuthorizationController::class, 'approve'])->whereNumber('id')->middleware('throttle:30,1');
+});
+
+// Requerimientos desde la app (Roles y permisos: «Pedir requerimientos desde la app»)
+Route::middleware(['api.tenant'])->prefix('requisitions')->group(function () {
+    Route::get('/', [RequisitionController::class, 'index']);
+    Route::middleware('permission:requisitions.app')->group(function () {
+        Route::get('options', [RequisitionController::class, 'options']);
+        Route::post('/', [RequisitionController::class, 'store'])->middleware('throttle:20,1');
+    });
 });

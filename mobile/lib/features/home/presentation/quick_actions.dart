@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/config/app_config_controller.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../announcements/presentation/announcement_providers.dart';
+import '../../auth/presentation/auth_controller.dart';
 import '../../benefits/presentation/benefit_providers.dart';
 import '../../company_docs/presentation/company_document_providers.dart';
 
@@ -26,6 +27,8 @@ class QuickActions extends ConsumerWidget {
     // huecos). Lo demás sigue en Mi perfil y en las pestañas.
     final actions = <_Action>[
       if (requestsOn) const _Action('Pedir', 'Vacaciones', Icons.beach_access_rounded, AppTheme.success, '/requests/new?type=vacation'),
+      if (ref.watch(authControllerProvider.select((s) => s.user?.canCreateRequisitions ?? false)))
+        const _Action('Pedir', 'Requerimiento', Icons.shopping_cart_rounded, Color(0xFF7C3AED), '/requisitions'),
       if (newsOn) _Action('Ver', 'Comunicados', Icons.campaign_rounded, const Color(0xFFF59E0B), '/announcements', badge: unreadNews),
       if (docsOn) _Action('Ver', 'Documentos', Icons.folder_copy_rounded, Color.lerp(scheme.primary, Colors.black, 0.2)!, '/company-documents', badge: pendingDocs),
       _Action('Mis', 'Horas extra', Icons.more_time_rounded, scheme.primary, '/overtime'),

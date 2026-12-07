@@ -78,6 +78,8 @@ class ApiEndpoints {
   static String rejectLeaveRequest(int id) => '/approvals/leave-requests/$id/reject';
 
   // Firma APP: órdenes de pago programadas que autoriza el apoderado designado
+  static const requisitions = '/requisitions';
+  static const requisitionOptions = '/requisitions/options';
   static const paymentAuthorizations = '/treasury/authorizations';
   static String authorizePayment(int id) => '/treasury/authorizations/$id/authorize';
 

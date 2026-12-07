@@ -9,11 +9,11 @@ use App\Modules\Core\Models\User;
 use App\Modules\Core\Rules\SafeUpload;
 use App\Modules\Core\Support\PrivateFile;
 use App\Modules\Finance\Models\Vehicle;
-use App\Modules\Finance\Notifications\RequisitionPending;
 use App\Modules\Finance\Notifications\RequisitionReviewed;
 use App\Modules\Finance\Notifications\SupplierDocument;
 use App\Modules\Finance\Services\FinanceDocumentPdf;
 use App\Modules\Finance\Services\OrderPricing;
+use App\Modules\Finance\Services\RequisitionIntake;
 use Illuminate\Http\Response as HttpResponse;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
@@ -136,32 +136,11 @@ class RequisitionWebController extends Controller
         ]));
     }
 
-    public function store(Request $request): RedirectResponse
+    public function store(Request $request, RequisitionIntake $intake): RedirectResponse
     {
         abort_unless(current_tenant_id_or_null(), 422, 'Elige una empresa para registrar el requerimiento.');
         $data = $this->validated($request);
-
-        $requisition = DB::transaction(function () use ($data, $request) {
-            // RQ-[EMPRESA]-[SERIE]-[N]-[AÑO]: la serie es la de la agencia elegida (sisgere: seriereq de la
-            // agencia) o, si no se eligió una sede del maestro, la de la sede de quien solicita (o su código)
-            $branch = (filled($data['agency'] ?? null) ? Branch::where('name', $data['agency'])->first() : null)
-                ?? $request->user()->primaryBranch()->first() ?? $request->user()->assignedBranch;
-            $tenant = app(TenantContext::class)->get();
-            $series = DocumentSequence::seriesFor($branch, $tenant);
-            $year = (int) now()->year;
-            [$number, $code] = DocumentSequence::next($tenant, 'RQ', $series, $year);
-            $requisition = Requisition::create($this->header($data) + [
-                'series' => $series, 'number' => $number, 'code' => $code, 'year' => $year,
-                'stage' => 'requested', 'user_id' => $request->user()->id,
-            ]);
-            $this->syncItems($requisition, $data['items'] ?? []);
-
-            return $requisition;
-        });
-        $this->audit->log('requisition.created', $requisition, ['code' => $requisition->code()]);
-        // sisgere: "SU REQUERIMIENTO HA SIDO INGRESADO - LOGISTICA" a quien lo registra y al colaborador que lo pide
-        $this->notifyEach($requisition->interested(), new RequisitionReviewed($requisition));
-        $this->notifyEach($requisition->reviewersToNotify(), new RequisitionPending($requisition));
+        $requisition = $intake->register($this->header($data), $request->user(), fn (Requisition $r) => $this->syncItems($r, $data['items'] ?? []));
 
         return redirect()->route('requisitions.show', $requisition->id)->with('success', "Requerimiento {$requisition->code()} registrado.");
     }
@@ -253,7 +232,7 @@ class RequisitionWebController extends Controller
             ],
             // Para detallar lo que se cotiza y elegir a qué agencia lo entregan
             'products'    => $user->hasPermission('purchasing.manage') ? Product::where('tenant_id', $r->tenant_id)->orderBy('name')->limit(1000)->get(['name', 'unit']) : [],
-            'addresses'   => $user->hasPermission('purchasing.manage') ? self::addresses($r->tenant_id) : [],
+            'addresses'   => $user->hasPermission('purchasing.manage') ? RequisitionIntake::addresses($r->tenant_id) : [],
             'branches'    => $user->hasPermission('inventory.manage') ? Branch::where('tenant_id', $r->tenant_id)->orderBy('name')->get(['id', 'name']) : [],
         ]);
     }
@@ -298,7 +277,7 @@ class RequisitionWebController extends Controller
         ]);
         $this->audit->log("requisition.{$data['decision']}", $r, ['code' => $r->code(), 'notes' => $data['notes'] ?? null]);
         // ACEPTADO / RECHAZADO a quien lo pidió (aviso + correo por el SMTP de la empresa); un fallo de correo no revierte la revisión
-        $this->notifyEach($r->interested(), new RequisitionReviewed($r));
+        RequisitionIntake::notifyEach($r->interested(), new RequisitionReviewed($r));
 
         return back()->with('success', $data['decision'] === 'approved' ? 'Requerimiento aprobado: ya se puede cotizar.' : 'Requerimiento rechazado.');
     }
@@ -704,11 +683,16 @@ class RequisitionWebController extends Controller
     {
         $r = Requisition::findOrFail($id);
         abort_unless($this->itemsEditable($r), 422, 'Los productos se cambian con el requerimiento aprobado y sin cotizaciones registradas.');
-        $data = $request->validate(self::itemRules(true), self::ITEM_MESSAGES, self::ITEM_NAMES);
+        // Los de la app llegan sin clasificación (la usa el flujo de caja): se elige aquí
+        $data = $request->validate(self::itemRules(true) + ($r->classification ? [] : ['classification' => ['required', Rule::in(Requisition::CLASSIFICATIONS)]]),
+            self::ITEM_MESSAGES, self::ITEM_NAMES + ['classification' => 'la clasificación']);
 
         $list = fn () => $r->items()->with('product')->get()->map(fn ($i) => (float) $i->quantity . ' × ' . $i->fullName())->implode(', ');
         $before = $list();
-        DB::transaction(fn () => $this->syncItems($r, $data['items']));
+        DB::transaction(function () use ($r, $data) {
+            $r->update(array_intersect_key($data, ['classification' => 1]));
+            $this->syncItems($r, $data['items']);
+        });
         $this->audit->log('requisition.items_updated', $r, ['code' => $r->code(), 'from' => $before, 'to' => $list()]);
 
         return back()->with('success', 'Productos y servicios guardados.');
@@ -876,14 +860,6 @@ class RequisitionWebController extends Controller
         return $designated->isEmpty() || $designated->contains('id', $user->id);
     }
 
-    /** Un fallo de correo con una persona no revierte lo guardado ni deja sin aviso a las demás */
-    private function notifyEach(iterable $people, RequisitionReviewed $notification): void
-    {
-        foreach ($people as $person) {
-            rescue(fn () => $person->notify(clone $notification), report: true);
-        }
-    }
-
     private function editable(Request $request, int $id): Requisition
     {
         $r = $this->visible($request)->findOrFail($id);
@@ -941,11 +917,7 @@ class RequisitionWebController extends Controller
             'priority' => 'la prioridad',
         ] + self::ITEM_NAMES);
         if ($person = empty($data['requester_id']) ? null : User::withoutGlobalScopes()->find($data['requester_id'])) {
-            $department = $person->department()->withoutGlobalScopes()->value('name');
-            $data = [
-                'requested_by' => mb_substr($person->full_name, 0, 50), 'position' => $person->position ? mb_substr($person->position, 0, 100) : null,
-                'area' => mb_substr((string) ($department ?: $person->position), 0, 50) ?: null,
-            ] + $data;
+            $data = RequisitionIntake::person($person) + $data;
         }
 
         return $data;
@@ -1002,7 +974,7 @@ class RequisitionWebController extends Controller
             // Agencias (sisgere: MOSTRAR_AGENCIA); al elegir una se llenan sede y lugar de entrega con su dirección
             // y se ve el N.º que tocará con su serie (sisgere: seriereq + mostrar_nroreq)
             'branches' => Branch::where('is_active', true)->orderBy('name')->get(['name', 'address', 'code', 'document_series'])
-                ->map(fn (Branch $b) => ['name' => $b->name, 'address' => $b->address, 'place' => self::place($b), 'next_code' => $this->nextCode($b)]),
+                ->map(fn (Branch $b) => ['name' => $b->name, 'address' => $b->address, 'place' => RequisitionIntake::place($b), 'next_code' => $this->nextCode($b)]),
             'next_code' => $this->nextCode(request()->user()->primaryBranch()->first() ?? request()->user()->assignedBranch),
             // Colaborador (sisgere MOSTRAR_colaborador): personal activo de la empresa con sus agencias; al elegir uno se
             // llenan correo y cargo. Quien registra siempre está (gerencia de otra empresa del grupo con acceso a esta)
@@ -1012,18 +984,6 @@ class RequisitionWebController extends Controller
                 ->map(fn (User $u) => ['id' => $u->id, 'name' => $u->full_name, 'email' => $u->email, 'position' => $u->position,
                     'agencies' => $u->branches->pluck('name')->push($u->assignedBranch?->name)->filter()->unique()->values()])->values(),
         ]);
-    }
-
-    /** Dirección de entrega con su agencia: dos sedes pueden llamarse igual («TERRAPUERTO») */
-    private static function place(Branch $b): ?string
-    {
-        return filled($b->address) ? mb_substr("{$b->name} · {$b->address}", 0, 255) : null;
-    }
-
-    private static function addresses(int $tenantId): \Illuminate\Support\Collection
-    {
-        return Branch::where('tenant_id', $tenantId)->where('is_active', true)->orderBy('name')->get(['name', 'address'])
-            ->map(fn (Branch $b) => ['agency' => $b->name, 'place' => self::place($b)])->filter(fn ($a) => $a['place'])->values();
     }
 
     private function nextCode(?Branch $branch): ?string

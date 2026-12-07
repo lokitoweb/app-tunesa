@@ -56,6 +56,8 @@ class UserResource extends JsonResource
                 'can_mark_attendance'   => $this->resource->clocks(),
                 // Entrada y salida sin selfie, solo GPS (Roles y permisos: «Marcar entrada y salida sin selfie»)
                 'can_mark_without_selfie' => $this->resource->hasPermission('attendance.mark_without_selfie'),
+                // Pedir requerimientos desde la app (módulo Compras activo y permiso de su rol)
+                'can_create_requisitions' => $this->tenant && \App\Modules\ModuleRegistry::enabledFor($this->tenant, 'Finance') && $this->resource->hasPermission('requisitions.app'),
                 // Firma APP: apoderado designado que autoriza órdenes de pago
                 'can_authorize_payments' => $this->tenant_id && \App\Modules\Finance\Models\Signatory::canAuthorize($this->resource),
             ],

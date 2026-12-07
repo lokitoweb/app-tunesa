@@ -129,6 +129,9 @@ class AppUser {
   /// selfie»). Sin el dato (servidor anterior o sesión guardada) se asume que no.
   bool get canMarkWithoutSelfie => permissions['can_mark_without_selfie'] == true;
 
+  /// Pide requerimientos desde la app (permiso por rol «Pedir requerimientos desde la app»).
+  bool get canCreateRequisitions => permissions['can_create_requisitions'] == true;
+
   /// Incorporación aprobada por RRHH: recién entonces puede marcar asistencia.
   bool get isOnboarded => onboardingStatus == 'approved';
 

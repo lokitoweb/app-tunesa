@@ -114,6 +114,8 @@ class RolesAndPermissionsSeeder extends Seeder
         'suppliers.view'          => ['Ver proveedores y sus cuentas', 'finance'],
         'suppliers.manage'        => ['Crear y editar proveedores y cuentas bancarias', 'finance'],
         'requisitions.create'     => ['Registrar requerimientos', 'finance'],
+        // El Colaborador no lo trae: cada empresa lo activa en Roles y permisos
+        'requisitions.app'        => ['Pedir requerimientos desde la app', 'finance'],
         'requisitions.view_all'   => ['Ver los requerimientos de toda la empresa', 'finance'],
         'requisitions.approve'    => ['Aprobar o rechazar requerimientos', 'finance'],
         'purchasing.manage'       => ['Cotizaciones, órdenes de compra y de servicio', 'finance'],
@@ -130,7 +132,7 @@ class RolesAndPermissionsSeeder extends Seeder
 
     /** Permisos de compras y tesorería, para restarlos de los roles con '*' */
     public const FINANCE = [
-        'suppliers.view', 'suppliers.manage', 'requisitions.create', 'requisitions.view_all', 'requisitions.approve',
+        'suppliers.view', 'suppliers.manage', 'requisitions.create', 'requisitions.app', 'requisitions.view_all', 'requisitions.approve',
         'purchasing.manage', 'treasury.view', 'treasury.pay', 'fixed_costs.manage',
     ];
 
@@ -165,7 +167,7 @@ class RolesAndPermissionsSeeder extends Seeder
                 'attendance.mark_without_selfie',
                 'dashboard.view', 'reports.view', 'reports.export', 'expirations.view',
                 'leave.request', 'leave.approve_team', 'leave.approve_all',
-                'suppliers.view', 'requisitions.create', 'requisitions.view_all', 'requisitions.approve', 'treasury.view',
+                'suppliers.view', 'requisitions.create', 'requisitions.app', 'requisitions.view_all', 'requisitions.approve', 'treasury.view',
                 'payslips.view_own', 'profile.manage_own', 'training.view_own',
                 'benefits.view_own', 'birthdays.view', 'company_docs.view_own', 'announcements.view_own',
             ],
@@ -193,14 +195,14 @@ class RolesAndPermissionsSeeder extends Seeder
                 'leave.request', 'leave.approve_team',
                 'payslips.view_own', 'profile.manage_own', 'training.view_own',
                 'benefits.view_own', 'birthdays.view', 'company_docs.view_own', 'announcements.view_own',
-                'suppliers.view', 'requisitions.create',
+                'suppliers.view', 'requisitions.create', 'requisitions.app',
             ],
         ],
         Role::LOGISTICS => [
             'Logística',
             'Proveedores, productos, requerimientos, cotizaciones y órdenes de compra/servicio.',
             [
-                'suppliers.view', 'suppliers.manage', 'requisitions.create', 'requisitions.view_all', 'purchasing.manage',
+                'suppliers.view', 'suppliers.manage', 'requisitions.create', 'requisitions.app', 'requisitions.view_all', 'purchasing.manage',
                 'fleet.manage', 'inventory.manage', 'fuel.manage',
                 'dashboard.view', 'attendance.mark', 'attendance.view_own', 'shifts.view_own',
                 'leave.request', 'payslips.view_own', 'profile.manage_own', 'training.view_own',
