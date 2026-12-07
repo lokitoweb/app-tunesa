@@ -128,6 +128,8 @@ class SetWebTenant
     public const SINGLE_COMPANY_ROUTES = [
         'treasury.*', 'petty-cash.*', 'fixed-costs.*', 'cash-flow.*', 'finance-reports.*',
         'payroll-payments.*', 'inventory.*', 'fuel.*', 'purchases.*',
+        // RR. HH. que se configura o calcula por empresa
+        'expirations.*', 'labor-regimes.*', 'cts-deposits.*', 'document-templates.*',
     ];
 
     private function handleSuperAdmin(Request $request, Closure $next): Response
@@ -210,7 +212,7 @@ class SetWebTenant
     private function askForTenant(Request $request, Collection $tenants): Response
     {
         $message = Str::is(self::SINGLE_COMPANY_ROUTES, $request->route()?->getName() ?? '')
-            ? 'Elige la empresa: los montos y totales son de una sola empresa.'
+            ? 'Elige la empresa: esta pantalla es de una sola empresa.'
             : 'Elige la empresa en la que quieres crear o editar.';
         $isWrite = ! $request->isMethodSafe();
         $back    = $isWrite ? $this->moduleIndex($request) : $request->fullUrl();

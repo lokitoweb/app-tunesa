@@ -84,7 +84,7 @@ const position = computed(() => person.value ? person.value.position || 'Sin car
 if (!editing && form.agency) onAgency();
 
 // # Requerimiento: al editar, el suyo; al registrar, el que tocará con la serie de la agencia elegida
-const nextCode = computed(() => props.requisition.code || props.branches.find((b) => b.name === form.agency)?.next_code || props.next_code || 'Autogenerado');
+const nextCode = computed(() => props.requisition.code || props.branches.find((b) => b.name === form.agency)?.next_code || (props.branches.length ? 'Elige la agencia' : props.next_code) || 'Autogenerado');
 
 // Colaborador del personal de la empresa (sisgere Txtsolx): trae su correo
 function onCollaborator() {

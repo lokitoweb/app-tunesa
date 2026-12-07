@@ -57,7 +57,8 @@ class SuperAdminTenantPickerTest extends TestCase
 
         // Saldos, totales y reportes son de una sola empresa: sin elegirla se pregunta, nunca se suman
         foreach (['/treasury', '/petty-cash', '/fixed-costs', '/cash-flow', '/finance-reports', "/finance-reports/scheduled{$range}",
-            '/payroll-payments', '/inventory', '/fuel', '/purchases/by-product'] as $url) {
+            '/payroll-payments', '/inventory', '/fuel', '/purchases/by-product',
+            '/expirations', '/labor-regimes', '/cts-deposits', '/document-templates'] as $url) {
             $this->actingAs($root)->get($url)->assertRedirect(\App\Modules\Core\Middleware\SetWebTenant::chooserUrl($url));
         }
         // Los listados sin montos siguen en la vista global
@@ -67,6 +68,7 @@ class SuperAdminTenantPickerTest extends TestCase
         $this->post('/admin/switch-tenant', ['tenant_id' => $acme->id, 'next' => '/treasury'])->assertRedirect('/treasury');
         $this->get('/treasury')->assertOk();
         $this->get('/payroll-payments')->assertOk();
+        $this->get('/expirations')->assertOk();
     }
 
     public function test_next_never_leaves_the_panel(): void
