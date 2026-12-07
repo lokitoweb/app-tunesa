@@ -813,7 +813,6 @@ async function destroyCategory(c) {
             role="dialog"
             aria-modal="true"
             style="background: rgba(15, 23, 42, 0.65); backdrop-filter: blur(4px); z-index: 1055;"
-            @click.self="closeCreateBenefitModal"
         >
             <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
                 <div class="modal-content border-0 shadow-lg" style="border-radius: 14px; overflow: hidden;">
@@ -1206,7 +1205,6 @@ async function destroyCategory(c) {
             role="dialog"
             aria-modal="true"
             style="background: rgba(15, 23, 42, 0.65); backdrop-filter: blur(4px); z-index: 1055;"
-            @click.self="closeCategoriesModal"
         >
             <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
                 <div class="modal-content border-0 shadow-lg" style="border-radius: 14px; overflow: hidden;">

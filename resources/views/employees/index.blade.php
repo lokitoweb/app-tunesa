@@ -681,7 +681,7 @@ Estilos del Modal Dialog de Nuevo Colaborador
     </header>
 
     {{-- Importar planilla (sisgere FrmIplanilla): revisar y luego dar de alta solo a los nuevos --}}
-    <div class="modal fade" id="importEmployeesModal" tabindex="-1" aria-labelledby="importEmployeesTitle" aria-hidden="true">
+    <div class="modal fade" id="importEmployeesModal" tabindex="-1" aria-labelledby="importEmployeesTitle" aria-hidden="true" data-bs-backdrop="static" data-bs-keyboard="false">
         <div class="modal-dialog modal-dialog-scrollable modal-fullscreen-sm-down modal-dialog-centered modal-lg">
             <div class="modal-content">
                 <div class="modal-header">
@@ -806,7 +806,7 @@ Estilos del Modal Dialog de Nuevo Colaborador
 @include('employees.partials.modal-edit')
 
 {{-- Modal Dialog de Legajo y Expediente Laboral --}}
-<div class="modal fade" id="employeeFileModal" tabindex="-1" aria-labelledby="employeeFileModalLabel" aria-hidden="true">
+<div class="modal fade" id="employeeFileModal" tabindex="-1" aria-labelledby="employeeFileModalLabel" aria-hidden="true" data-bs-backdrop="static" data-bs-keyboard="false">
     <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
         <div class="modal-content emp-modal-content">
             <div class="modal-header emp-modal-header">
@@ -836,7 +836,7 @@ Estilos del Modal Dialog de Nuevo Colaborador
 
 {{-- QA3-06: agregar documentos al legajo (se abre encima del expediente) --}}
 @can('documents.review')
-<div class="modal fade modal-stacked" id="documentUploadModal" tabindex="-1" aria-labelledby="documentUploadTitle" aria-hidden="true">
+<div class="modal fade modal-stacked" id="documentUploadModal" tabindex="-1" aria-labelledby="documentUploadTitle" aria-hidden="true" data-bs-backdrop="static" data-bs-keyboard="false">
     <div class="modal-dialog modal-dialog-centered modal-fullscreen-sm-down">
         <form class="modal-content" id="documentUploadForm" novalidate>
             <div class="modal-header">

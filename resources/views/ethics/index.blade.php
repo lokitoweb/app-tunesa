@@ -182,7 +182,7 @@
 </div>
 
 {{-- Modal de Vista Rápida del Expediente --}}
-<div class="modal fade" id="ethicsQuickModal" tabindex="-1" aria-labelledby="ethicsModalTitle" aria-hidden="true">
+<div class="modal fade" id="ethicsQuickModal" tabindex="-1" aria-labelledby="ethicsModalTitle" aria-hidden="true" data-bs-backdrop="static" data-bs-keyboard="false">
     <div class="modal-dialog modal-dialog-scrollable modal-fullscreen-sm-down modal-dialog-centered modal-lg" style="max-width: 840px;">
         <div class="modal-content emp-modal-content" id="ethicsModalContainer">
             {{-- Contenido cargado dinámicamente vía AJAX --}}
@@ -433,6 +433,7 @@ window.openEthicsQuickModal = function(caseId, activeTabId = null) {
                 <div class="fw-bold text-body">No se pudo cargar el expediente</div>
                 <div class="text-secondary small mb-3">${Panel.esc(err.message)}</div>
                 <a href="/ethics/${encodeURIComponent(caseId)}" class="btn btn-primary btn-sm">Abrir en página completa</a>
+                <button type="button" class="btn btn-outline-secondary btn-sm ms-1" data-bs-dismiss="modal">Cerrar</button>
             </div>
         `;
     });

@@ -36,7 +36,7 @@
 @endif
 
 @if($canTransfer && $companies->isNotEmpty())
-    <div class="modal fade" id="transferModal" tabindex="-1" aria-labelledby="transferModalTitle" aria-hidden="true">
+    <div class="modal fade" id="transferModal" tabindex="-1" aria-labelledby="transferModalTitle" aria-hidden="true" data-bs-backdrop="static" data-bs-keyboard="false">
         <div class="modal-dialog modal-dialog-centered modal-lg modal-dialog-scrollable">
             <form method="POST" action="{{ route('employees.transfer', $employee->id) }}" class="modal-content" id="transferForm"
                   data-confirm="Se registrará su cese en esta empresa y se creará su registro en la nueva. Su historia se queda aquí."

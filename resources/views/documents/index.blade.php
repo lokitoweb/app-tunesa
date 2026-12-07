@@ -223,7 +223,7 @@
 </div>
 
 {{-- Modal de Rechazo de Documento --}}
-<div class="modal fade" id="rejectModal" tabindex="-1" aria-labelledby="rejectModalTitle" aria-hidden="true">
+<div class="modal fade" id="rejectModal" tabindex="-1" aria-labelledby="rejectModalTitle" aria-hidden="true" data-bs-backdrop="static" data-bs-keyboard="false">
     <div class="modal-dialog modal-dialog-centered">
         <form method="POST" class="modal-content shadow-lg border-0" id="rejectForm" style="border-radius: 12px; overflow: hidden;">
             @csrf

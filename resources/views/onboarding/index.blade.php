@@ -184,7 +184,7 @@
 </div>
 
 {{-- Modal Diálogo Ejecutivo de Detalle y Acciones de Incorporación --}}
-<div class="modal fade" id="onboardingModal" tabindex="-1" aria-labelledby="onbModalTitle" aria-hidden="true">
+<div class="modal fade" id="onboardingModal" tabindex="-1" aria-labelledby="onbModalTitle" aria-hidden="true" data-bs-backdrop="static" data-bs-keyboard="false">
     <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
         <div class="modal-content" id="onboardingModalContent">
             {{-- Cargado dinámicamente vía AJAX --}}
@@ -193,7 +193,7 @@
 </div>
 
 {{-- Modal Diálogo Ejecutivo de Configuración de Etapas --}}
-<div class="modal fade" id="onboardingSettingsModal" tabindex="-1" aria-labelledby="onbSettingsModalTitle" aria-hidden="true">
+<div class="modal fade" id="onboardingSettingsModal" tabindex="-1" aria-labelledby="onbSettingsModalTitle" aria-hidden="true" data-bs-backdrop="static" data-bs-keyboard="false">
     <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
         <div class="modal-content" id="onboardingSettingsModalContent">
             {{-- Cargado dinámicamente vía AJAX --}}

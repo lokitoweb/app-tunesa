@@ -418,7 +418,7 @@ const isOverdue = (p) => p.status === 'pending' && p.due_iso < props.today;
         </section>
 
         <!-- Modal pagar -->
-        <div v-if="payTarget" class="modal d-block" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="pay-title" style="background: rgba(0,0,0,.45)" @click.self="payTarget = null">
+        <div v-if="payTarget" class="modal d-block" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="pay-title" style="background: rgba(0,0,0,.45)">
             <div class="modal-dialog modal-dialog-centered">
                 <form class="modal-content" novalidate @submit.prevent="submitPay">
                     <div class="modal-header">
@@ -474,7 +474,7 @@ const isOverdue = (p) => p.status === 'pending' && p.due_iso < props.today;
         </div>
 
         <!-- Modal detracción -->
-        <div v-if="detrTarget" class="modal d-block" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="detr-title" style="background: rgba(0,0,0,.45)" @click.self="detrTarget = null">
+        <div v-if="detrTarget" class="modal d-block" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="detr-title" style="background: rgba(0,0,0,.45)">
             <div class="modal-dialog modal-dialog-centered">
                 <form class="modal-content" novalidate @submit.prevent="submitDetraction">
                     <div class="modal-header">
@@ -512,7 +512,7 @@ const isOverdue = (p) => p.status === 'pending' && p.due_iso < props.today;
             </div>
         </div>
         <!-- Corregir un pago registrado -->
-        <div v-if="correctTarget" class="modal d-block" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="corr-title" style="background: rgba(0,0,0,.45)" @click.self="correctTarget = null">
+        <div v-if="correctTarget" class="modal d-block" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="corr-title" style="background: rgba(0,0,0,.45)">
             <div class="modal-dialog modal-dialog-centered">
                 <form class="modal-content" novalidate @submit.prevent="submitCorrect">
                     <div class="modal-header">
@@ -549,7 +549,7 @@ const isOverdue = (p) => p.status === 'pending' && p.due_iso < props.today;
         </div>
 
         <!-- Concepto del flujo de efectivo -->
-        <div v-if="flowTarget" class="modal d-block" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="flow-title" style="background: rgba(0,0,0,.45)" @click.self="flowTarget = null">
+        <div v-if="flowTarget" class="modal d-block" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="flow-title" style="background: rgba(0,0,0,.45)">
             <div class="modal-dialog modal-dialog-centered modal-fullscreen-sm-down">
                 <form class="modal-content" novalidate @submit.prevent="submitFlow">
                     <div class="modal-header">
@@ -576,7 +576,7 @@ const isOverdue = (p) => p.status === 'pending' && p.due_iso < props.today;
         </div>
 
         <!-- Corregir el monto de una OC/OS sin pagos -->
-        <div v-if="amountTarget" class="modal d-block" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="amt-title" style="background: rgba(0,0,0,.45)" @click.self="amountTarget = null">
+        <div v-if="amountTarget" class="modal d-block" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="amt-title" style="background: rgba(0,0,0,.45)">
             <div class="modal-dialog modal-dialog-centered modal-fullscreen-sm-down">
                 <form class="modal-content" novalidate @submit.prevent="submitAmount">
                     <div class="modal-header">
@@ -605,7 +605,7 @@ const isOverdue = (p) => p.status === 'pending' && p.due_iso < props.today;
         </div>
 
         <!-- Corregir un pago directo sin pagos -->
-        <div v-if="editDirect" class="modal d-block" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="ed-title" style="background: rgba(0,0,0,.45)" @click.self="editDirect = null">
+        <div v-if="editDirect" class="modal d-block" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="ed-title" style="background: rgba(0,0,0,.45)">
             <div class="modal-dialog modal-dialog-centered">
                 <form class="modal-content" novalidate @submit.prevent="submitEditDirect">
                     <div class="modal-header">
@@ -638,7 +638,7 @@ const isOverdue = (p) => p.status === 'pending' && p.due_iso < props.today;
         </div>
 
         <!-- Pago directo de Tesorería -->
-        <div v-if="showDirect && direct" class="modal d-block" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="direct-title" style="background: rgba(0,0,0,.45)" @click.self="showDirect = false">
+        <div v-if="showDirect && direct" class="modal d-block" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="direct-title" style="background: rgba(0,0,0,.45)">
             <div class="modal-dialog modal-dialog-scrollable modal-fullscreen-sm-down modal-dialog-centered modal-lg">
                 <form class="modal-content" novalidate @submit.prevent="submitDirect">
                     <div class="modal-header">

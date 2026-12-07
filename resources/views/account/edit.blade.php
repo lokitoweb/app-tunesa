@@ -367,7 +367,7 @@
 </div>
 
 {{-- Modal para Editar Datos de Contacto y Foto de Perfil --}}
-<div class="modal fade" id="editProfileModal" tabindex="-1" aria-labelledby="editProfileModalLabel" aria-hidden="true">
+<div class="modal fade" id="editProfileModal" tabindex="-1" aria-labelledby="editProfileModalLabel" aria-hidden="true" data-bs-backdrop="static" data-bs-keyboard="false">
     <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content border-0 shadow-lg" style="border-radius: 12px; overflow: hidden; border: 1px solid var(--border-color) !important;">
             <div class="modal-header border-bottom p-3.5" style="border-color: var(--border-color) !important;">

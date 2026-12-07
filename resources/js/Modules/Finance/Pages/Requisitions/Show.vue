@@ -653,7 +653,7 @@ function emitOrder() {
         </div>
 
         <!-- Emitir orden -->
-        <div v-if="showOrder" class="modal d-block" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="order-title" style="background: rgba(0,0,0,.45)" @click.self="showOrder = false">
+        <div v-if="showOrder" class="modal d-block" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="order-title" style="background: rgba(0,0,0,.45)">
             <div class="modal-dialog modal-dialog-scrollable modal-fullscreen-sm-down modal-dialog-centered modal-lg">
                 <form class="modal-content" novalidate @submit.prevent="emitOrder">
                     <div class="modal-header">

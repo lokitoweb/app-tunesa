@@ -185,7 +185,7 @@
 {{-- ========================================================================= --}}
 {{-- MODAL EXPANDIDO: CREAR / EDITAR EMPRESA --}}
 {{-- ========================================================================= --}}
-<div class="modal fade" id="companyModal" tabindex="-1" aria-labelledby="companyModalLabel" aria-hidden="true">
+<div class="modal fade" id="companyModal" tabindex="-1" aria-labelledby="companyModalLabel" aria-hidden="true" data-bs-backdrop="static" data-bs-keyboard="false">
     <div class="modal-dialog modal-dialog-scrollable modal-fullscreen-sm-down modal-xl modal-company-dialog modal-dialog-centered">
         <div class="modal-content border-0 shadow-lg">
             

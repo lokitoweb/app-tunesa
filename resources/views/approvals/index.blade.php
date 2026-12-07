@@ -324,7 +324,7 @@
 </div>
 
 {{-- Diálogo único para aprobar o rechazar: se llena con los datos del botón pulsado --}}
-<div class="modal fade" id="reviewModal" tabindex="-1" aria-labelledby="reviewModalTitle" aria-hidden="true">
+<div class="modal fade" id="reviewModal" tabindex="-1" aria-labelledby="reviewModalTitle" aria-hidden="true" data-bs-backdrop="static" data-bs-keyboard="false">
     <div class="modal-dialog modal-dialog-centered modal-fullscreen-sm-down">
         <form method="POST" action="" class="modal-content" id="reviewForm">
             @csrf

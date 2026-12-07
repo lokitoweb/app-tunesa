@@ -1505,7 +1505,6 @@ const catalogDetail = (catalog, row) => {
             tabindex="-1" 
             role="dialog" 
             style="z-index: 1055;"
-            @click.self="closeStaffingModal"
         >
             <div class="modal-dialog modal-dialog-scrollable modal-fullscreen-sm-down modal-dialog-centered modal-lg">
                 <div class="modal-content border-0 shadow-lg" style="border-radius: 12px; overflow: hidden;">
@@ -1631,7 +1630,6 @@ const catalogDetail = (catalog, row) => {
             tabindex="-1" 
             role="dialog" 
             style="z-index: 1055;"
-            @click.self="closeCatalogModal"
         >
             <div class="modal-dialog modal-dialog-centered">
                 <div class="modal-content border-0 shadow-lg" style="border-radius: 12px; overflow: hidden;">

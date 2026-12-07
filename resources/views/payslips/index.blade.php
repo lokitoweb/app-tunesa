@@ -211,7 +211,7 @@
      ========================================================================= --}}
 
 {{-- Modal 1: Subir Boleta Individual --}}
-<div class="modal fade" id="uploadSinglePayslipModal" tabindex="-1" aria-labelledby="uploadSinglePayslipLabel" aria-hidden="true">
+<div class="modal fade" id="uploadSinglePayslipModal" tabindex="-1" aria-labelledby="uploadSinglePayslipLabel" aria-hidden="true" data-bs-backdrop="static" data-bs-keyboard="false">
     <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-lg">
         <div class="modal-content border-0 shadow-lg" style="border-radius: 12px; overflow: hidden;">
             <div class="modal-header border-bottom py-3 px-4" style="background: var(--bg-surface-elevated, #f8fafc);">
@@ -358,7 +358,7 @@
 </div>
 
 {{-- Modal 2: Carga Masiva de Boletas --}}
-<div class="modal fade" id="bulkUploadPayslipModal" tabindex="-1" aria-labelledby="bulkUploadPayslipLabel" aria-hidden="true">
+<div class="modal fade" id="bulkUploadPayslipModal" tabindex="-1" aria-labelledby="bulkUploadPayslipLabel" aria-hidden="true" data-bs-backdrop="static" data-bs-keyboard="false">
     <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-lg">
         <div class="modal-content border-0 shadow-lg" style="border-radius: 12px; overflow: hidden;">
             <div class="modal-header border-bottom py-3 px-4" style="background: var(--bg-surface-elevated, #f8fafc);">

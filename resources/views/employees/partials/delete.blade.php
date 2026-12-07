@@ -20,7 +20,7 @@
         </div>
     </section>
 
-    <div class="modal fade" id="deleteEmployeeModal" tabindex="-1" aria-labelledby="deleteEmployeeTitle" aria-hidden="true">
+    <div class="modal fade" id="deleteEmployeeModal" tabindex="-1" aria-labelledby="deleteEmployeeTitle" aria-hidden="true" data-bs-backdrop="static" data-bs-keyboard="false">
         <div class="modal-dialog modal-dialog-centered">
             <form method="POST" action="{{ route('employees.destroy', $employee->id) }}" class="modal-content">
                 @csrf

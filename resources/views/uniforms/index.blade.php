@@ -308,7 +308,7 @@
 {{-- =========================================================================
      MODAL DIALOG: REGISTRAR ENTREGA DE UNIFORME (Elegante y Escalable)
      ========================================================================= --}}
-<div class="modal fade" id="deliveryModal" tabindex="-1" aria-labelledby="deliveryModalTitle" aria-hidden="true">
+<div class="modal fade" id="deliveryModal" tabindex="-1" aria-labelledby="deliveryModalTitle" aria-hidden="true" data-bs-backdrop="static" data-bs-keyboard="false">
     <div class="modal-dialog modal-dialog-centered">
         <form method="POST" action="{{ route('uniforms.deliveries.store') }}" class="modal-content shadow-lg border-0" id="deliveryForm" style="border-radius: 14px; overflow: hidden;">
             @csrf
