@@ -153,7 +153,7 @@ class RequisitionWebController extends Controller
 
         return Inertia::render('Finance/Pages/Requisitions/Show', [
             'requisition' => [
-                ...$r->only(['id', 'detail', 'area', 'position', 'requested_by', 'email', 'plate', 'km', 'agency', 'site', 'delivery_place',
+                ...$r->only(['id', 'detail', 'detail_format', 'area', 'position', 'requested_by', 'email', 'plate', 'km', 'agency', 'site', 'delivery_place',
                     'classification', 'stage', 'priority', 'notes', 'reviewed_by', 'payment_terms', 'payment_method', 'payment_origin',
                     'currency', 'amount', 'installments', 'purchase_order_number', 'service_order_number', 'is_express', 'is_direct_payment', 'amount_payable', 'discount_amount', 'delivery_mode', 'quote_payment_terms', 'quote_notes', 'cash_flow_concept']),
                 'quote_requests' => $r->quoteRequests()->with('supplier:id,name,ruc,email')->orderBy('id')->get()->map(fn ($q) => [
@@ -883,6 +883,15 @@ class RequisitionWebController extends Controller
         $data = $request->validate([
             'requested_at'          => ['required', 'date'],
             'detail'                => ['required', 'string', 'max:1000'],
+            // Tramos con formato: inicio, largo, negrita, cursiva, subrayado y color
+            'detail_format'         => ['nullable', 'array', 'max:500'],
+            'detail_format.*'       => ['array:s,n,b,i,u,c'],
+            'detail_format.*.s'     => ['required', 'integer', 'between:0,1000'],
+            'detail_format.*.n'     => ['required', 'integer', 'between:1,1000'],
+            'detail_format.*.b'     => ['boolean'],
+            'detail_format.*.i'     => ['boolean'],
+            'detail_format.*.u'     => ['boolean'],
+            'detail_format.*.c'     => ['string', 'regex:/^#[0-9a-f]{6}$/D'],
             // Colaborador de la empresa: de su legajo salen nombre, cargo y área. Sin él (migrados), nombre y área escritos
             'requester_id'          => ['nullable', 'integer', function ($attribute, $value, $fail) use ($request, $r) {
                 if (! in_array((int) $value, [$request->user()->id, $r?->requester_id], true)
@@ -932,7 +941,7 @@ class RequisitionWebController extends Controller
         }
 
         // El monto estimado solo se guarda en el Express (en soles); el normal lo fija la cotización
-        return ['is_express' => $express, 'amount' => $express ? $data['amount'] : null] + ($express ? ['currency' => 'PEN'] : [])
+        return ['detail_format' => $data['detail_format'] ?? null, 'is_express' => $express, 'amount' => $express ? $data['amount'] : null] + ($express ? ['currency' => 'PEN'] : [])
             + collect($data)->except(['items', 'is_express', 'amount'])->all();
     }
 
@@ -961,7 +970,7 @@ class RequisitionWebController extends Controller
     {
         return Inertia::render('Finance/Pages/Requisitions/Form', [
             'requisition' => [
-                ...$r->only(['id', 'detail', 'area', 'position', 'requested_by', 'requester_id', 'email', 'classification', 'priority', 'plate', 'km', 'agency', 'site', 'delivery_place', 'is_express', 'amount', 'vehicle_id']),
+                ...$r->only(['id', 'detail', 'detail_format', 'area', 'position', 'requested_by', 'requester_id', 'email', 'classification', 'priority', 'plate', 'km', 'agency', 'site', 'delivery_place', 'is_express', 'amount', 'vehicle_id']),
                 'code'         => $r->exists ? $r->code() : null,
                 'requested_at' => ($r->requested_at ?? now())->format('Y-m-d'),
                 'items'        => $r->exists

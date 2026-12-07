@@ -3,6 +3,7 @@ import { ref, computed } from 'vue';
 import { Link, useForm } from '@inertiajs/vue3';
 import AppLayout from '@/Modules/Core/Layouts/AppLayout.vue';
 import DeliveryPlace from '@/Modules/Finance/Components/DeliveryPlace.vue';
+import GlosaEditor from '@/Modules/Finance/Components/GlosaEditor.vue';
 import ItemLines from '@/Modules/Finance/Components/ItemLines.vue';
 
 const props = defineProps({
@@ -19,6 +20,7 @@ const editing = !!props.requisition.id;
 const form = useForm({
     requested_at: props.requisition.requested_at,
     detail: props.requisition.detail || '',
+    detail_format: props.requisition.detail_format ?? null,
     area: props.requisition.area || '',
     requested_by: props.requisition.requested_by || '',
     requester_id: props.requisition.requester_id ?? '',
@@ -152,9 +154,8 @@ const err = (k) => form.errors[k];
                         <DeliveryPlace id="rq-delivery" v-model="form.delivery_place" :addresses="branches.filter((b) => b.place)" :error="err('delivery_place')" />
                     </div>
                     <div class="col-12">
-                        <label class="form-label small fw-semibold" for="rq-detail">Glosa *</label>
-                        <textarea id="rq-detail" v-model="form.detail" rows="3" class="form-control" :class="{ 'is-invalid': err('detail') }" maxlength="1000"></textarea>
-                        <div class="invalid-feedback">{{ err('detail') }}</div>
+                        <div id="rq-detail-label" class="form-label small fw-semibold">Glosa *</div>
+                        <GlosaEditor v-model="form.detail" v-model:format="form.detail_format" labelledby="rq-detail-label" :error="err('detail') || err('detail_format')" />
                     </div>
                 </div>
             </div>

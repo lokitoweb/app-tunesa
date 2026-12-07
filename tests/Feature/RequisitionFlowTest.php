@@ -47,6 +47,26 @@ class RequisitionFlowTest extends TestCase
         $this->assertSame('requisition.requested', $requester->notifications()->sole()->data['type']);
     }
 
+    public function test_the_text_keeps_its_format_apart_and_only_accepts_known_styles(): void
+    {
+        $this->seedRoles();
+        $requester = $this->makeUser($this->makeTenant('acme'), 'supervisor');
+        $format = [['s' => 0, 'n' => 7, 'b' => true, 'c' => '#dc3545']];
+
+        foreach ([['c' => 'red;background:url(x)'], ['c' => "#dc3545\n;"], ['onclick' => 'x'], ['n' => 5000]] as $bad) {
+            $this->actingAs($requester)->postJson('/requisitions', $this->payload(['detail_format' => [$bad + $format[0]]]))->assertStatus(422);
+        }
+        $this->actingAs($requester)->post('/requisitions', $this->payload(['detail_format' => $format]))->assertSessionHasNoErrors();
+        $r = Requisition::withoutGlobalScopes()->sole();
+        $this->assertSame('Llantas para bus 12', $r->detail, 'el texto queda limpio para buscar, exportar y avisar');
+        $this->assertEquals($format, $r->detail_format);
+        $this->actingAs($requester)->get("/requisitions/{$r->id}")->assertInertia(fn ($page) => $page->where('requisition.detail_format.0.c', '#dc3545'));
+
+        // Sin formato en el envío no queda el anterior sobre otro texto
+        $this->actingAs($requester)->put("/requisitions/{$r->id}", $this->payload(['detail' => 'Otro']))->assertSessionHasNoErrors();
+        $this->assertNull($r->fresh()->detail_format);
+    }
+
     public function test_a_rejected_requisition_can_be_approved_afterwards_like_sisgere(): void
     {
         $this->seedRoles();

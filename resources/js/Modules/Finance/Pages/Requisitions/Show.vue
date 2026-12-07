@@ -6,6 +6,7 @@ import DeliveryPlace from '@/Modules/Finance/Components/DeliveryPlace.vue';
 import ItemLines from '@/Modules/Finance/Components/ItemLines.vue';
 import { useConfirm } from '@/Modules/Core/Composables/useConfirm';
 import { money } from '@/Modules/Core/format';
+import { segments, styleOf } from '@/Modules/Finance/glosa';
 
 const props = defineProps({
     requisition: { type: Object, required: true },
@@ -320,7 +321,7 @@ function emitOrder() {
                 <div class="card shadow-sm mb-3">
                     <div class="card-header bg-transparent fw-semibold">Detalle</div>
                     <div class="card-body">
-                        <p class="mb-3" style="white-space: pre-line">{{ requisition.detail }}</p>
+                        <p class="mb-3" style="white-space: pre-line"><span v-for="(p, n) in segments(requisition.detail || '', requisition.detail_format)" :key="n" :style="styleOf(p)">{{ p.text }}</span></p>
                         <dl class="row small mb-0">
                             <dt class="col-sm-4 text-body-secondary fw-normal">Clasificación</dt><dd class="col-sm-8">{{ requisition.classification || 'La pone logística' }}</dd>
                             <dt class="col-sm-4 text-body-secondary fw-normal">Prioridad</dt><dd class="col-sm-8">{{ requisition.priority }}</dd>

@@ -61,7 +61,7 @@ class Requisition extends Model
     public const PAYMENT_ORIGINS = ['TRANSFERENCIA', 'CAJA EFECTIVO', 'CAJA PASAJES', 'CAJA ENCOMIENDAS', 'CAJA TOURS', 'OTROS'];
 
     protected $fillable = [
-        'tenant_id', 'series', 'number', 'code', 'year', 'is_express', 'requested_at', 'detail', 'area', 'position', 'requested_by', 'user_id', 'requester_id', 'email', 'plate', 'km',
+        'tenant_id', 'series', 'number', 'code', 'year', 'is_express', 'requested_at', 'detail', 'detail_format', 'area', 'position', 'requested_by', 'user_id', 'requester_id', 'email', 'plate', 'km',
         'agency', 'site', 'delivery_place', 'classification', 'stage', 'payment_terms', 'notes', 'supplier_id',
         'purchase_order_number', 'service_order_number', 'ordered_at', 'received_at', 'invoice_number', 'invoice_path', 'invoice_date', 'vehicle_id', 'employee_id', 'payroll_period', 'payroll_concept', 'payment_origin', 'sale_type', 'priority',
         'payment_method', 'reviewed_by', 'reviewed_by_id', 'reviewed_at', 'currency', 'amount', 'amount_payable', 'has_detraction',
@@ -84,6 +84,7 @@ class Requisition extends Model
         'has_detraction' => 'boolean',
         'is_express'     => 'boolean',
         'attachments'    => 'array',
+        'detail_format'  => 'array',
         'prices_include_igv' => 'boolean',
         'igv_rate'       => 'decimal:4',
         'taxable_amount' => 'decimal:2',
