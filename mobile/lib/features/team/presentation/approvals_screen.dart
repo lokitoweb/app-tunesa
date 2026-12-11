@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/network/api_exception.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/async_views.dart';
+import '../../attendance/data/overtime_requests.dart';
 import '../domain/models.dart';
 import 'team_providers.dart';
 import '../../../core/widgets/page_padding.dart';
@@ -16,6 +17,8 @@ class ApprovalsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final approvals = ref.watch(approvalsProvider);
+    // Solicitudes de horas extra por revisar: van primero, aparte de los permisos
+    final overtime = ref.watch(overtimeApprovalsProvider).value ?? const <OvertimeRequest>[];
 
     return Scaffold(
       appBar: AppBar(title: const Text('Aprobaciones')),
@@ -26,8 +29,11 @@ class ApprovalsScreen extends ConsumerWidget {
           final list = paged.items;
           final controller = ref.read(approvalsProvider.notifier);
           return RefreshIndicator(
-            onRefresh: () => ref.refresh(approvalsProvider.future),
-            child: list.isEmpty
+            onRefresh: () {
+              ref.invalidate(overtimeApprovalsProvider);
+              return ref.refresh(approvalsProvider.future);
+            },
+            child: list.isEmpty && overtime.isEmpty
                 ? ListView(children: const [
                     SizedBox(height: 80),
                     EmptyView(icon: Icons.task_alt_rounded, message: 'No hay solicitudes pendientes de aprobación.'),
@@ -36,15 +42,17 @@ class ApprovalsScreen extends ConsumerWidget {
                     onNotification: (n) => loadMoreOnScroll(n, controller.loadMore),
                     child: ListView.builder(
                       padding: pagePadding(context),
-                      itemCount: list.length + 2,
+                      itemCount: list.length + overtime.length + 2,
                       itemBuilder: (_, i) {
                         if (i == 0) {
                           return Padding(
                             padding: const EdgeInsets.only(bottom: 8),
-                            child: Text('${paged.total} pendiente(s)', style: Theme.of(context).textTheme.labelLarge),
+                            child: Text('${paged.total + overtime.length} pendiente(s)', style: Theme.of(context).textTheme.labelLarge),
                           );
                         }
-                        if (i <= list.length) return _ApprovalCard(key: ValueKey(list[i - 1].id), item: list[i - 1]);
+                        if (i <= overtime.length) return _OvertimeCard(key: ValueKey('ot-${overtime[i - 1].id}'), item: overtime[i - 1]);
+                        final j = i - overtime.length;
+                        if (j <= list.length) return _ApprovalCard(key: ValueKey(list[j - 1].id), item: list[j - 1]);
                         return LoadMoreFooter(
                           hasMore: paged.hasMore,
                           loading: paged.loadingMore,
@@ -276,6 +284,95 @@ class _RejectDialogState extends State<_RejectDialog> {
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Volver')),
         FilledButton(onPressed: _submit, child: const Text('Rechazar')),
       ],
+    );
+  }
+}
+
+/// Solicitud de horas extra de alguien del equipo: aprobar o rechazar (con motivo).
+class _OvertimeCard extends ConsumerStatefulWidget {
+  const _OvertimeCard({super.key, required this.item});
+
+  final OvertimeRequest item;
+
+  @override
+  ConsumerState<_OvertimeCard> createState() => _OvertimeCardState();
+}
+
+class _OvertimeCardState extends ConsumerState<_OvertimeCard> {
+  bool _busy = false;
+
+  String get _name => widget.item.employeeName ?? 'Colaborador';
+
+  Future<void> _approve() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Aprobar horas extra'),
+        content: Text('¿Aprobar las horas extra de $_name? Se pagan las que marque ese día, hasta lo aprobado.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Volver')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Aprobar')),
+        ],
+      ),
+    );
+    if (ok == true) await _review(approve: true);
+  }
+
+  Future<void> _reject() async {
+    final reason = await showDialog<String>(context: context, builder: (_) => _RejectDialog(employeeName: _name));
+    if (reason != null) await _review(approve: false, notes: reason);
+  }
+
+  Future<void> _review({required bool approve, String? notes}) async {
+    setState(() => _busy = true);
+    try {
+      await ref.read(overtimeRequestRepositoryProvider).review(widget.item.id, approve: approve, notes: notes);
+      ref.invalidate(overtimeApprovalsProvider);
+      if (mounted) showSnack(context, approve ? 'Horas extra aprobadas.' : 'Horas extra rechazadas.');
+    } on ApiException catch (e) {
+      if (mounted) showSnack(context, e.message, error: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final r = widget.item;
+    final theme = Theme.of(context);
+    final hours = r.hours.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            const Icon(Icons.person_outline_rounded, size: 20),
+            const SizedBox(width: 6),
+            Expanded(child: Text(r.employeeCode != null ? '$_name · ${r.employeeCode}' : _name, style: theme.textTheme.titleMedium)),
+          ]),
+          const SizedBox(height: 6),
+          Text('Solicitud de horas extras', style: theme.textTheme.titleSmall),
+          Text('${Fmt.date(r.workDate)} · ${Fmt.clock(r.startTime)} – ${Fmt.clock(r.endTime)} · $hours h'),
+          const SizedBox(height: 8),
+          Text(r.reason, maxLines: 4, overflow: TextOverflow.ellipsis),
+          const SizedBox(height: 12),
+          if (_busy)
+            const Align(alignment: Alignment.centerRight, child: SizedBox.square(dimension: 28, child: CircularProgressIndicator(strokeWidth: 3)))
+          else
+            Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(foregroundColor: theme.colorScheme.error),
+                onPressed: _reject,
+                icon: const Icon(Icons.close_rounded),
+                label: const Text('Rechazar'),
+              ),
+              const SizedBox(width: 8),
+              FilledButton.icon(onPressed: _approve, icon: const Icon(Icons.check_rounded), label: const Text('Aprobar')),
+            ]),
+        ]),
+      ),
     );
   }
 }

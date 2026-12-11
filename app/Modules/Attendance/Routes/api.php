@@ -3,6 +3,7 @@
 use App\Modules\Attendance\Controllers\Api\Admin\AttendanceDetailController;
 use App\Modules\Attendance\Controllers\Api\AttendanceController;
 use App\Modules\Attendance\Controllers\Api\AttendanceSyncController;
+use App\Modules\Attendance\Controllers\Api\OvertimeRequestController;
 use App\Modules\Attendance\Controllers\Api\PunchAttemptController;
 use Illuminate\Support\Facades\Route;
 
@@ -20,7 +21,12 @@ Route::middleware('api.tenant')->group(function () {
             Route::get('today',   [AttendanceController::class, 'today']);
             Route::get('history', [AttendanceController::class, 'history']);
             Route::post('{id}/justification', [AttendanceController::class, 'submitJustification'])->whereNumber('id');
+            // Solicitud de horas extra (día, horario y motivo); la revisa su jefatura
+            Route::get('overtime-requests', [OvertimeRequestController::class, 'index']);
+            Route::post('overtime-requests/{id}/cancel', [OvertimeRequestController::class, 'cancel'])->whereNumber('id');
         });
+        Route::post('overtime-requests', [OvertimeRequestController::class, 'store'])
+            ->middleware(['permission:attendance.mark', 'throttle:20,1']);
         Route::middleware(['permission:attendance.mark', 'onboarding.approved'])->group(function () {
             Route::post('clock-in',    [AttendanceController::class, 'clockIn']);
             Route::post('break-start', [AttendanceController::class, 'breakStart']);
@@ -49,6 +55,12 @@ Route::middleware('api.tenant')->group(function () {
             Route::post('attendance/{id}/approve-justification', [AttendanceController::class, 'approveJustification']);
             Route::post('attendance/{id}/reject-justification',  [AttendanceController::class, 'rejectJustification']);
         });
+    });
+
+    Route::middleware('permission:leave.approve_team,leave.approve_all')->prefix('approvals/overtime-requests')->group(function () {
+        Route::get('/',             [OvertimeRequestController::class, 'pendingApprovals']);
+        Route::post('{id}/approve', [OvertimeRequestController::class, 'approve'])->whereNumber('id');
+        Route::post('{id}/reject',  [OvertimeRequestController::class, 'reject'])->whereNumber('id');
     });
 
     Route::middleware('permission:attendance.view_team')->prefix('supervisor')->group(function () {

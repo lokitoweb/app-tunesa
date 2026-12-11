@@ -210,6 +210,21 @@ class Attendance extends Model
     }
 
     /**
+     * Horas extra que quedan por aprobar (al cerrar, recalcular o editar la jornada): si su día ya tiene
+     * solicitudes de horas extra revisadas, toman esa decisión (OvertimeRequests::decisionFor). Un solo
+     * lugar para los tres caminos que fijan overtimeStatusFor().
+     */
+    protected static function booted(): void
+    {
+        static::saving(function (Attendance $attendance) {
+            if ($attendance->isDirty('overtime_status') && $attendance->overtime_status === self::OVERTIME_PENDING
+                && $attendance->work_date && ($values = app(\App\Modules\Attendance\Services\OvertimeRequests::class)->decisionFor($attendance))) {
+                $attendance->fill($values);
+            }
+        });
+    }
+
+    /**
      * Estado inicial de las horas extra al cerrar la jornada: por aprobar desde
      * OVERTIME_MIN_HOURS; por debajo no se piden (unos minutos de más al salir).
      */

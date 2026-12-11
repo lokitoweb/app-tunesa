@@ -1,11 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
+
+import '../../../core/network/api_exception.dart';
 
 import '../../../core/utils/formatters.dart';
 import '../../../core/utils/list_filters.dart';
 import '../../../core/widgets/async_views.dart';
 import '../../../core/widgets/page_padding.dart';
+import '../data/overtime_requests.dart';
 import '../domain/models.dart';
 import 'attendance_providers.dart';
 import '../../onboarding/presentation/onboarding_gate_card.dart';
@@ -42,12 +46,19 @@ class _OvertimeScreenState extends ConsumerState<OvertimeScreen> {
       );
     }
     final history = ref.watch(attendanceHistoryProvider(_period));
+    final requests = ref.watch(myOvertimeRequestsProvider(_period)).value ?? const <OvertimeRequest>[];
     final now = DateTime.now();
     final isCurrentMonth = _month.year == now.year && _month.month == now.month;
     final title = DateFormat('MMMM yyyy', 'es').format(_month);
 
     return Scaffold(
       appBar: AppBar(title: const Text('Mis horas extra')),
+      floatingActionButton: FloatingActionButton.extended(
+        key: const Key('overtime-request-new'),
+        onPressed: () => context.push('/overtime/new'),
+        icon: const Icon(Icons.more_time_rounded),
+        label: const Text('Solicitar horas extras'),
+      ),
       body: Column(children: [
         Material(
           color: Theme.of(context).colorScheme.surface,
@@ -71,7 +82,10 @@ class _OvertimeScreenState extends ConsumerState<OvertimeScreen> {
                   .fold(0.0, (t, a) => t + (status == 'approved' ? (a.overtimeApprovedHours ?? a.overtimeHours) : a.overtimeHours));
 
               return RefreshIndicator(
-                onRefresh: () => ref.refresh(attendanceHistoryProvider(_period).future),
+                onRefresh: () {
+                  ref.invalidate(myOvertimeRequestsProvider(_period));
+                  return ref.refresh(attendanceHistoryProvider(_period).future);
+                },
                 child: ListView(
                   padding: pagePadding(context),
                   children: [
@@ -84,11 +98,18 @@ class _OvertimeScreenState extends ConsumerState<OvertimeScreen> {
                         style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
                       ),
                     ),
+                    if (requests.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Text('Mis solicitudes', style: Theme.of(context).textTheme.titleSmall),
+                      const SizedBox(height: 6),
+                      for (final r in requests) _RequestTile(request: r, period: _period),
+                    ],
                     const SizedBox(height: 12),
                     if (days.isEmpty)
                       const EmptyView(icon: Icons.more_time_rounded, message: 'No tienes horas extra este mes.')
                     else
                       for (final a in days) _OvertimeTile(attendance: a),
+                      const SizedBox(height: 80), // que el botón flotante no tape la última
                   ],
                 ),
               );
@@ -160,6 +181,62 @@ class _OvertimeTile extends StatelessWidget {
           Text(_OvertimeScreenState.hours(shown), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
           Text(label, style: TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.w600)),
         ]),
+      ),
+    );
+  }
+}
+
+/// Una solicitud de horas extra: horario, motivo y estado; las pendientes se pueden cancelar.
+class _RequestTile extends ConsumerWidget {
+  const _RequestTile({required this.request, required this.period});
+
+  final OvertimeRequest request;
+  final (int, int) period;
+
+  Future<void> _cancel(BuildContext context, WidgetRef ref) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Cancelar solicitud'),
+        content: const Text('¿Retiras esta solicitud de horas extra?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Volver')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Cancelar solicitud')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await ref.read(overtimeRequestRepositoryProvider).cancel(request.id);
+      ref.invalidate(myOvertimeRequestsProvider(period));
+    } on ApiException catch (e) {
+      if (context.mounted) showSnack(context, e.message, error: true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final r = request;
+    final scheme = Theme.of(context).colorScheme;
+    final (label, color) = switch (r.status) {
+      'approved' => ('Aprobada', Colors.green.shade700),
+      'rejected' => ('Rechazada', scheme.error),
+      'cancelled' => ('Cancelada', scheme.outline),
+      _ => ('Por revisar', Colors.orange.shade800),
+    };
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      child: ListTile(
+        title: Text('${Fmt.dayLong(r.workDate)} · ${Fmt.clock(r.startTime)} – ${Fmt.clock(r.endTime)}'),
+        subtitle: Text([r.reason, if (r.reviewNotes != null) 'Respuesta: ${r.reviewNotes}'].join('\n'), maxLines: 4, overflow: TextOverflow.ellipsis),
+        isThreeLine: r.reviewNotes != null,
+        trailing: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.end, children: [
+          Text(_OvertimeScreenState.hours(r.hours), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+          Text(label, style: TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.w600)),
+        ]),
+        onLongPress: r.isPending ? () => _cancel(context, ref) : null,
+        onTap: r.isPending ? () => _cancel(context, ref) : null,
       ),
     );
   }

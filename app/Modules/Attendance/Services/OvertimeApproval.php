@@ -67,6 +67,9 @@ class OvertimeApproval
             'overtime_review_notes'   => $notes ? mb_substr(trim($notes), 0, 500) : null,
         ]);
 
+        // Una sola decisión por día: las solicitudes pendientes de esa jornada quedan igual
+        app(OvertimeRequests::class)->resolveFromDay($attendance, $reviewer, $decision, $notes);
+
         $action = $decision === Attendance::OVERTIME_APPROVED ? 'attendance.overtime_approved' : 'attendance.overtime_rejected';
         $this->audit->log($action, $attendance, [
             'employee_id'      => $attendance->user_id,

@@ -134,7 +134,8 @@ class PanelNavigation
     /** Solicitudes (y justificaciones) pendientes que este usuario puede resolver */
     private static function pendingApprovals(User $user): int
     {
-        $overtime = app(\App\Modules\Attendance\Services\OvertimeApproval::class)->pendingCount($user);
+        $overtime = app(\App\Modules\Attendance\Services\OvertimeApproval::class)->pendingCount($user)
+            + app(\App\Modules\Attendance\Services\OvertimeRequests::class)->pendingCount($user);
 
         if ($user->can('leave.approve_all')) {
             return LeaveRequest::where('status', 'pending')->count() + $overtime

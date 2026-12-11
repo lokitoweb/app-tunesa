@@ -7,7 +7,7 @@
     $statusLabels = ['pending' => 'Pendientes', 'approved' => 'Aprobadas', 'rejected' => 'Rechazadas', 'cancelled' => 'Canceladas'];
 @endphp
 
-@php $totalPending = ($counts['leave'] ?? 0) + ($counts['justifications'] ?? 0) + ($counts['overtime'] ?? 0); @endphp
+@php $totalPending = ($counts['leave'] ?? 0) + ($counts['justifications'] ?? 0) + ($counts['overtime'] ?? 0) + ($counts['overtime_requests'] ?? 0); @endphp
 <header class="page-head">
     <div class="page-head-text">
         <h1 class="page-title">Aprobaciones</h1>
@@ -27,7 +27,7 @@
 <section class="surface">
     <div class="filter-row justify-content-between">
         <div class="seg-tabs" role="tablist" aria-label="Tipo de solicitud">
-            @foreach ([['leave', 'Solicitudes', null], ['justifications', 'Justificaciones', 'attendance.review'], ['overtime', 'Horas extra', null]] as [$tkey, $tlabel, $tcan])
+            @foreach ([['leave', 'Solicitudes', null], ['justifications', 'Justificaciones', 'attendance.review'], ['overtime', 'Horas extra', null], ['overtime_requests', 'Solicitudes de horas extra', null]] as [$tkey, $tlabel, $tcan])
                 @if(! $tcan || auth()->user()->can($tcan))
                     <button type="button" role="tab" class="seg-tab {{ $tab === $tkey ? 'is-active' : '' }}" data-tab="{{ $tkey }}" aria-selected="{{ $tab === $tkey ? 'true' : 'false' }}" onclick="switchTab('{{ $tkey }}')">
                         {{ $tlabel }}
@@ -169,6 +169,9 @@
                             <div>
                                 <a href="{{ route('attendance.show', $att->id) }}" class="cell-title text-decoration-none">{{ $att->work_date->format('d/m/Y') }}</a>
                                 <div class="cell-sub">{{ $att->branch?->name ?? 'Sin sede' }}</div>
+                                @foreach($dayRequests->get($att->user_id . '|' . $att->work_date->toDateString(), []) as $req)
+                                    <div class="appr-review-note" title="Solicitud de horas extra"><i class="bi bi-chat-left-text me-1"></i>Pidió {{ $req->rangeLabel() }} ({{ label('leave_status', $req->status) }}): {{ $req->reason }}</div>
+                                @endforeach
                             </div>
                         </td>
                         <td class="text-nowrap" data-label="Jornada">
@@ -210,6 +213,66 @@
                     </tr>
                 @empty
                     @include('approvals.partials.empty', ['cols' => 7, 'what' => 'horas extra'])
+                @endforelse
+            </tbody>
+        </table>
+    @elseif($tab === 'overtime_requests')
+        <table class="table data-table table-cards align-middle mb-0">
+            <thead>
+                <tr>
+                    <th>Colaborador</th>
+                    <th>Fecha</th>
+                    <th>Horario</th>
+                    <th>Motivo</th>
+                    <th>Estado</th>
+                    <th class="text-end">Acción</th>
+                </tr>
+            </thead>
+            <tbody>
+                @forelse($items as $req)
+                    @php $own = (int) $req->user_id === (int) auth()->id(); @endphp
+                    <tr>
+                        <td class="cell-main">
+                            @include('approvals.partials.person', ['person' => $req->employee, 'tenantId' => $req->tenant_id])
+                        </td>
+                        <td class="text-nowrap" data-label="Fecha">
+                            <div>
+                                <div class="cell-title">{{ $req->work_date->format('d/m/Y') }}</div>
+                                <div class="cell-sub">Enviada {{ $req->created_at?->format('d/m h:i a') }}</div>
+                            </div>
+                        </td>
+                        <td class="text-nowrap" data-label="Horario">
+                            <div>
+                                <div class="cell-title">{{ $req->rangeLabel() }}</div>
+                                <span class="status-pill tone-brand">+{{ formato_horas_minutos($req->hours) }}</span>
+                            </div>
+                        </td>
+                        <td data-label="Motivo"><div class="appr-review-note mt-0"><i class="bi bi-chat-left-text me-1"></i>{{ $req->reason }}</div></td>
+                        <td data-label="Estado">
+                            <div>
+                                <x-status-badge type="leave_status" :value="$req->status" />
+                                @if($req->reviewer)
+                                    <div class="cell-sub mt-1"><i class="bi bi-person-check me-1"></i>{{ $req->reviewer->full_name }} · {{ $req->reviewed_at?->format('d/m h:i a') }}</div>
+                                @endif
+                                @if($req->review_notes)
+                                    <div class="appr-review-note"><i class="bi bi-chat-left-quote me-1"></i>{{ $req->review_notes }}</div>
+                                @endif
+                            </div>
+                        </td>
+                        <td>
+                            <div class="row-actions">
+                                @if($req->status === 'pending' && $own)
+                                    <span class="cell-sub"><i class="bi bi-info-circle me-1"></i>La revisa tu jefatura o RRHH.</span>
+                                @elseif($req->status === 'pending')
+                                    @include('approvals.partials.review-buttons', ['action' => route('approvals.overtime-requests.review', $req->id), 'kind' => 'overtime_request', 'who' => $req->employee?->full_name, 'what' => 'Horas extra del ' . $req->work_date->format('d/m/Y') . ', ' . $req->rangeLabel() . ' (+' . formato_horas_minutos($req->hours) . '). Se paga lo menor entre lo aprobado y lo que marque.'])
+                                @else
+                                    <span class="cell-sub"><i class="bi bi-check2-all me-1"></i>Procesado</span>
+                                @endif
+                            </div>
+                        </td>
+                    </tr>
+                @empty
+                    @include('approvals.partials.empty', ['cols' => 6, 'what' => 'solicitudes de horas extra'])
                 @endforelse
             </tbody>
         </table>
@@ -291,7 +354,7 @@
         <div class="table-pagination-footer">
             <div class="table-pagination-info">
                 <span>
-                    Mostrando <strong>{{ $items->firstItem() }}</strong> a <strong>{{ $items->lastItem() }}</strong> de <strong>{{ $items->total() }}</strong> {{ $tab === 'leave' ? 'solicitudes' : ($tab === 'overtime' ? 'registros de horas extra' : 'justificaciones') }}
+                    Mostrando <strong>{{ $items->firstItem() }}</strong> a <strong>{{ $items->lastItem() }}</strong> de <strong>{{ $items->total() }}</strong> {{ $tab === 'leave' ? 'solicitudes' : ($tab === 'overtime' ? 'registros de horas extra' : ($tab === 'overtime_requests' ? 'solicitudes de horas extra' : 'justificaciones')) }}
                 </span>
                 <div class="per-page-selector ms-sm-2">
                     <label for="approvalsPerPageSelect" class="text-secondary small mb-0">Mostrar:</label>
@@ -477,6 +540,7 @@ document.addEventListener('click', function(e) {
 const REVIEW_FIELDS = {
     leave: { decision: 'decision', notes: 'notes', notesRequiredOnReject: true },
     overtime: { decision: 'decision', notes: 'notes', notesRequiredOnReject: true },
+    overtime_request: { decision: 'decision', notes: 'notes', notesRequiredOnReject: true },
     justification: { decision: 'justification_status', notes: 'review_notes', notesRequiredOnReject: false },
 };
 document.addEventListener('click', function (e) {

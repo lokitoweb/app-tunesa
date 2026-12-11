@@ -140,6 +140,7 @@ Route::middleware(['auth', 'web.tenant'])->group(function () {
         Route::get('/leave/{id}/attachment', [ApprovalWebController::class, 'leaveAttachment'])->name('leave.attachment')->whereNumber('id');
         Route::post('/overtime/bulk', [ApprovalWebController::class, 'approveOvertimeBulk'])->name('overtime.bulk');
         Route::post('/overtime/{id}', [ApprovalWebController::class, 'reviewOvertime'])->name('overtime.review')->whereNumber('id');
+        Route::post('/overtime-requests/{id}', [ApprovalWebController::class, 'reviewOvertimeRequest'])->name('overtime-requests.review')->whereNumber('id');
     });
 });
 

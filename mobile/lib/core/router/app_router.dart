@@ -22,6 +22,7 @@ import '../../features/company_docs/presentation/company_documents_screen.dart';
 import '../../features/attendance/presentation/clock_screen.dart';
 import '../../features/attendance/presentation/history_screen.dart';
 import '../../features/attendance/presentation/overtime_screen.dart';
+import '../../features/attendance/presentation/overtime_request_screen.dart';
 import '../../features/onboarding/presentation/onboarding_providers.dart';
 import '../../features/attendance/presentation/offline_sync.dart';
 import '../../features/attendance/presentation/rejected_punches_screen.dart';
@@ -125,6 +126,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       // Cambio voluntario desde Mi perfil (el obligatorio usa /change-password)
       GoRoute(parentNavigatorKey: _rootKey, path: '/overtime', builder: (_, _) => const OvertimeScreen()),
+      GoRoute(parentNavigatorKey: _rootKey, path: '/overtime/new', builder: (_, _) => const OvertimeRequestScreen()),
       GoRoute(parentNavigatorKey: _rootKey, path: '/profile/password', builder: (_, _) => const ChangePasswordScreen()),
       GoRoute(parentNavigatorKey: _rootKey, path: '/profile/documents', builder: (_, _) => const DocumentsScreen()),
       GoRoute(

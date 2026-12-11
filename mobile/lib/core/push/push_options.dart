@@ -78,6 +78,7 @@ String pushRouteFor(Map<String, dynamic> data) {
     'payslips' || 'payslip' => '/payslips',
     'documents' || 'document' => '/profile/documents',
     'attendance' || 'history' => '/history',
+    'overtime' => '/overtime',
     'notifications' => '/notifications',
     'home' || 'app_update' => '/home',
     'profile' => '/profile',

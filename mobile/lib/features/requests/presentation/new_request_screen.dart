@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../core/network/api_exception.dart';
 import '../../../core/utils/attachment_picker.dart';
@@ -152,6 +153,26 @@ class _NewRequestScreenState extends ConsumerState<NewRequestScreen> {
               Text(_error!.fieldError('start_date') ?? _error!.fieldError('end_date')!,
                   style: TextStyle(color: Theme.of(context).colorScheme.error)),
             if (_type == LeaveType.permission) ...[
+              // Informe QA 10/12/2026: el permiso por horas no es para horas extra
+              Card(
+                key: const Key('hourly-permission-legend'),
+                margin: const EdgeInsets.only(top: 12),
+                color: Theme.of(context).colorScheme.secondaryContainer,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 10, 4, 4),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    const Text('El permiso por horas es solo para salir antes de tu hora. Las horas extras se solicitan en su propia opción.'),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton.icon(
+                        onPressed: () => context.push('/overtime/new'),
+                        icon: const Icon(Icons.more_time_rounded),
+                        label: const Text('Solicitar horas extras'),
+                      ),
+                    ),
+                  ]),
+                ),
+              ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Permiso por horas'),

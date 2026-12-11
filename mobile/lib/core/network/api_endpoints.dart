@@ -77,6 +77,13 @@ class ApiEndpoints {
   static String approveLeaveRequest(int id) => '/approvals/leave-requests/$id/approve';
   static String rejectLeaveRequest(int id) => '/approvals/leave-requests/$id/reject';
 
+  // Solicitud de horas extra (colaborador) y su revisión (jefatura)
+  static const overtimeRequests = '/attendance/overtime-requests';
+  static String cancelOvertimeRequest(int id) => '/attendance/overtime-requests/$id/cancel';
+  static const overtimeApprovals = '/approvals/overtime-requests';
+  static String approveOvertimeRequest(int id) => '/approvals/overtime-requests/$id/approve';
+  static String rejectOvertimeRequest(int id) => '/approvals/overtime-requests/$id/reject';
+
   // Firma APP: órdenes de pago programadas que autoriza el apoderado designado
   static const requisitions = '/requisitions';
   static const requisitionOptions = '/requisitions/options';

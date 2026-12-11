@@ -4,7 +4,9 @@ namespace App\Modules\HR\Controllers\Web;
 
 use App\Modules\Core\Controllers\Controller;
 use App\Modules\Attendance\Models\Attendance;
+use App\Modules\Attendance\Models\OvertimeRequest;
 use App\Modules\Attendance\Services\OvertimeApproval;
+use App\Modules\Attendance\Services\OvertimeRequests;
 use App\Modules\HR\Models\LeaveRequest;
 use App\Modules\Core\Models\User;
 use App\Modules\Core\Support\PrivateFile;
@@ -24,7 +26,7 @@ use Illuminate\View\View;
  */
 class ApprovalWebController extends Controller
 {
-    public function __construct(private readonly OvertimeApproval $overtime) {}
+    public function __construct(private readonly OvertimeApproval $overtime, private readonly OvertimeRequests $overtimeRequests) {}
 
     public function index(Request $request): View
     {
@@ -46,11 +48,21 @@ class ApprovalWebController extends Controller
                 ? Attendance::where('justification_status', 'pending')->count()
                 : 0,
             'overtime'       => $this->overtime->pendingCount($user),
+            'overtime_requests' => $this->overtimeRequests->pendingCount($user),
         ];
 
         $perPage = in_array((int) $request->input('per_page'), [10, 20, 50, 100], true) ? (int) $request->input('per_page') : 20;
 
-        if ($tab === 'overtime') {
+        $dayRequests = collect();
+        if ($tab === 'overtime_requests') {
+            $items = $this->overtimeRequests->approvable($user)
+                ->where('status', $status)
+                ->with(['employee:id,first_name,last_name,employee_code,avatar_path', 'reviewer:id,first_name,last_name'])
+                ->orderBy($status === 'pending' ? 'work_date' : 'reviewed_at', $status === 'pending' ? 'asc' : 'desc')
+                ->orderBy('start_time')
+                ->paginate($perPage)
+                ->withQueryString();
+        } elseif ($tab === 'overtime') {
             $items = $this->overtime->query($user)
                 ->where('overtime_status', $status)
                 ->with(['user:id,first_name,last_name,employee_code,avatar_path', 'branch:id,name', 'shift:id,name,daily_hours', 'overtimeReviewer:id,first_name,last_name'])
@@ -83,7 +95,15 @@ class ApprovalWebController extends Controller
                 ->withQueryString();
         }
 
-        return view('approvals.index', compact('items', 'tab', 'status', 'counts'));
+        if ($tab === 'overtime' && $items->isNotEmpty()) {
+            // Motivo que dio el colaborador al pedir esas horas extra (si las pidió)
+            $dayRequests = OvertimeRequest::whereIn('user_id', $items->pluck('user_id')->unique())
+                ->whereIn('work_date', $items->map(fn ($a) => $a->work_date->toDateString())->unique())
+                ->where('status', '!=', OvertimeRequest::CANCELLED)->orderBy('start_time')->get()
+                ->groupBy(fn ($r) => $r->user_id . '|' . $r->work_date->toDateString());
+        }
+
+        return view('approvals.index', compact('items', 'tab', 'status', 'counts', 'dayRequests'));
     }
 
     /** Aprobar o rechazar una solicitud de vacaciones / permiso / licencia */
@@ -163,6 +183,20 @@ class ApprovalWebController extends Controller
         $verb = $decision === Attendance::OVERTIME_APPROVED ? ['aprobó', 'aprobaron'] : ['rechazó', 'rechazaron'];
 
         return back()->with('success', $done === 1 ? "Se {$verb[0]} 1 jornada con horas extra." : "Se {$verb[1]} {$done} jornadas con horas extra.");
+    }
+
+    /** Aprobar o rechazar una solicitud de horas extra (la decisión se aplica a la jornada de ese día) */
+    public function reviewOvertimeRequest(Request $request, int $id): RedirectResponse
+    {
+        $validated = $request->validate([
+            'decision' => ['required', 'in:approved,rejected'],
+            'notes'    => ['required_if:decision,rejected', 'nullable', 'string', 'max:500'],
+        ], ['notes.required_if' => 'Indica el motivo del rechazo.']);
+
+        $overtime = $this->overtimeRequests->approvable(Auth::user())->findOrFail($id);
+        $this->overtimeRequests->review($overtime, Auth::user(), $validated['decision'], $validated['notes'] ?? null);
+
+        return back()->with('success', 'Solicitud de horas extra ' . ($validated['decision'] === 'approved' ? 'aprobada' : 'rechazada') . '.');
     }
 
     /** Sustento adjunto de una solicitud (certificado médico, etc.) */
