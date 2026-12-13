@@ -5,7 +5,11 @@ namespace App\Modules\Finance\Controllers\Web;
 use App\Modules\Core\Controllers\Controller;
 use App\Modules\Core\Services\AuditLogger;
 use App\Modules\Core\Support\PrivateFile;
+use App\Modules\Core\Models\Branch;
+use App\Modules\Core\Models\User;
+use App\Modules\Finance\Models\PettyCashConcept;
 use App\Modules\Finance\Models\PettyCashExpense;
+use App\Modules\Finance\Models\Signatory;
 use App\Modules\Finance\Models\Supplier;
 use App\Modules\Finance\Services\PettyCashImport;
 use Illuminate\Support\Facades\Validator;
@@ -23,7 +27,10 @@ use Inertia\Inertia;
 use Inertia\Response;
 use App\Modules\Core\Rules\SafeUpload;
 
-/** Caja chica (Fcaja_chica): gastos menores con recibo correlativo y comprobante */
+/**
+ * Caja chica (Fcaja_chica): ingresos (reposiciones) y egresos por agencia con recibo correlativo y comprobante,
+ * y el saldo de cada agencia (informe Esolutionsnet 12/12/2026, sección 3).
+ */
 class PettyCashWebController extends Controller
 {
     private const DISK = TreasuryWebController::VOUCHER_DISK;
@@ -34,30 +41,52 @@ class PettyCashWebController extends Controller
     {
         $month = preg_match('/^\d{4}-\d{2}$/', (string) $request->query('month')) ? $request->query('month') : now(tenant_timezone())->format('Y-m');
         $box = in_array($request->query('box'), PettyCashExpense::CASH_BOXES, true) ? $request->query('box') : null;
+        $branchId = $request->integer('branch') ?: null;
         $start = Carbon::parse("{$month}-01");
 
         $query = fn () => PettyCashExpense::whereBetween('date', [$start->toDateString(), $start->copy()->endOfMonth()->toDateTimeString()]) // fin del día: SQLite guarda la fecha con hora
-            ->when($box, fn ($q) => $q->where('cash_box', $box));
+            ->when($box, fn ($q) => $q->where('cash_box', $box))
+            ->when($branchId, fn ($q) => $q->where('branch_id', $branchId));
+        $branches = Branch::orderBy('name')->get(['id', 'name']);
 
         return Inertia::render('Finance/Pages/PettyCash/Index', [
-            'expenses'   => $query()->orderByDesc('date')->orderByDesc('receipt_number')->paginate(50)->withQueryString()
+            'expenses'   => $query()->with(['branch:id,name', 'creator:id,first_name,last_name', 'authorizer:id,first_name,last_name'])
+                ->orderByDesc('date')->orderByDesc('receipt_number')->paginate(50)->withQueryString()
                 ->through(fn (PettyCashExpense $e) => [
-                    ...$e->only(['id', 'receipt_number', 'description', 'category', 'beneficiary', 'document_type', 'document_number', 'ruc', 'cash_box']),
+                    ...$e->only(['id', 'receipt_number', 'description', 'category', 'beneficiary', 'document_type', 'document_number', 'ruc', 'cash_box',
+                        'branch_id', 'movement', 'expense_type', 'payment_method', 'beneficiary_type', 'employee_id', 'authorized_by_id', 'currency']),
+                    'branch' => $e->branch?->name, 'created_by_name' => $e->creator?->full_name, 'authorized_by_name' => $e->authorizer?->full_name,
                     'amount' => (float) $e->amount, 'date' => $e->date->toDateString(), 'date_label' => $e->date->format('d/m/Y'),
                     'has_voucher' => (bool) $e->voucher_path,
                 ]),
-            'total'      => (float) $query()->sum('amount'),
-            'by_box'     => $query()->toBase()->selectRaw('cash_box, sum(amount) as total')->groupBy('cash_box')->pluck('total', 'cash_box'),
-            'filters'    => ['month' => $month, 'box' => $box],
-            'options'    => ['document_types' => PettyCashExpense::DOCUMENT_TYPES, 'cash_boxes' => PettyCashExpense::CASH_BOXES],
-            'categories' => PettyCashExpense::whereNotNull('category')->distinct()->orderBy('category')->limit(100)->pluck('category'),
+            // Del mes, en soles: los egresos (como antes) y los ingresos aparte
+            'total'      => (float) $query()->where('movement', 'EGRESO')->where('currency', 'PEN')->sum('amount'),
+            'income'     => (float) $query()->where('movement', 'INGRESO')->where('currency', 'PEN')->sum('amount'),
+            'by_box'     => $query()->where('movement', 'EGRESO')->where('currency', 'PEN')->toBase()->selectRaw('cash_box, sum(amount) as total')->groupBy('cash_box')->pluck('total', 'cash_box'),
+            // Saldo disponible de cada agencia y moneda, con todo lo registrado (ingresos − egresos)
+            'balances'   => PettyCashExpense::whereNotNull('branch_id')->toBase()
+                ->selectRaw('branch_id, currency, ' . PettyCashExpense::balanceSql() . ' as balance')->groupBy('branch_id', 'currency')->get()
+                ->map(fn ($b) => ['branch' => $branches->firstWhere('id', $b->branch_id)?->name, 'currency' => $b->currency, 'balance' => round((float) $b->balance, 2)])->values(),
+            'filters'    => ['month' => $month, 'box' => $box, 'branch' => $branchId],
+            'options'    => ['document_types' => PettyCashExpense::DOCUMENT_TYPES, 'cash_boxes' => PettyCashExpense::CASH_BOXES, 'no_support' => PettyCashExpense::NO_SUPPORT,
+                'movements' => PettyCashExpense::MOVEMENTS, 'expense_types' => PettyCashExpense::EXPENSE_TYPES, 'payment_methods' => PettyCashExpense::PAYMENT_METHODS,
+                'beneficiary_types' => PettyCashExpense::BENEFICIARY_TYPES, 'currencies' => \App\Modules\Finance\Models\Requisition::CURRENCIES],
+            'categories' => PettyCashConcept::orderBy('name')->pluck('name'),
+            'branches'   => $branches,
+            // Agencia por defecto: la del usuario
+            'my_branch'  => $request->user()->primaryBranch->first()?->id ?? $request->user()->assignedBranch?->id,
+            'employees'  => User::where('status', 'active')->orderBy('first_name')->get(['id', 'first_name', 'last_name', 'document_number'])
+                ->map(fn (User $u) => ['id' => $u->id, 'name' => $u->full_name, 'document' => $u->document_number]),
+            // Quién autoriza: los apoderados con autorización de pagos (Firmas), administrables por empresa
+            'authorizers' => Signatory::where('is_active', true)->where('can_authorize', true)->with('user:id,first_name,last_name')->get()
+                ->map(fn (Signatory $s) => ['id' => $s->user_id, 'name' => $s->user?->full_name])->filter(fn ($a) => $a['name'])->values(),
         ]);
     }
 
     public function store(Request $request): RedirectResponse
     {
         abort_unless(current_tenant_id_or_null(), 422, 'Elige una empresa.');
-        $data = $this->validated($request);
+        $data = $this->manual($request);
         $data['voucher_path'] = $request->file('voucher')?->store('finance/' . current_tenant_id_or_null() . '/petty-cash', self::DISK);
         unset($data['voucher']);
 
@@ -67,13 +96,13 @@ class PettyCashWebController extends Controller
         ]));
         $this->audit->log('petty_cash.created', $expense, ['receipt' => $expense->receipt_number, 'amount' => $expense->amount]);
 
-        return back()->with('success', "Gasto registrado con recibo N.º {$expense->receipt_number}.");
+        return back()->with('success', ($expense->movement === 'INGRESO' ? 'Ingreso' : 'Gasto') . " registrado con recibo N.º {$expense->receipt_number}.");
     }
 
     public function update(Request $request, int $id): RedirectResponse
     {
         $expense = PettyCashExpense::findOrFail($id);
-        $data = $this->validated($request);
+        $data = $this->manual($request, $expense);
         if ($request->hasFile('voucher')) {
             if ($expense->voucher_path) {
                 Storage::disk(self::DISK)->delete($expense->voucher_path);
@@ -84,7 +113,7 @@ class PettyCashWebController extends Controller
         $expense->update($data);
         $this->audit->log('petty_cash.updated', $expense, ['receipt' => $expense->receipt_number]);
 
-        return back()->with('success', 'Gasto actualizado.');
+        return back()->with('success', 'Movimiento actualizado.');
     }
 
     public function destroy(int $id): RedirectResponse
@@ -129,6 +158,7 @@ class PettyCashWebController extends Controller
             }
             foreach ($rows as $row) {
                 $row['beneficiary'] ??= isset($found[$row['ruc']]) ? Str::limit($found[$row['ruc']], 150, '') : null;
+                $row['category'] = filled($row['category'] ?? null) ? PettyCashConcept::remember($row['category']) : null;
                 PettyCashExpense::create($row + ['receipt_number' => $next++, 'created_by' => $request->user()->id]);
             }
 
@@ -250,9 +280,57 @@ class PettyCashWebController extends Controller
         return (int) PettyCashExpense::withTrashed()->lockForUpdate()->max('receipt_number') + 1;
     }
 
-    private function validated(Request $request): array
+    /**
+     * Registro manual (informe Esolutionsnet 3.1): las reglas de siempre más agencia, movimiento, tipo de gasto,
+     * concepto del maestro, medio de pago, sustento, colaborador o tercero, quién autoriza y moneda.
+     */
+    private function manual(Request $request, ?PettyCashExpense $current = null): array
     {
-        return $request->validate(...self::rules());
+        [$rules, $messages, $names] = self::rules();
+        $noSupport = $request->input('document_type') === PettyCashExpense::NO_SUPPORT;
+        $colaborador = $request->input('beneficiary_type') === 'COLABORADOR';
+        $data = $request->validate(array_merge($rules, [
+            'branch_id'        => ['required', Rule::exists('branches', 'id')->where('tenant_id', current_tenant_id_or_null())],
+            'movement'         => ['required', Rule::in(PettyCashExpense::MOVEMENTS)],
+            'expense_type'     => ['required', Rule::in(PettyCashExpense::EXPENSE_TYPES)],
+            'category'         => ['required', 'string', 'max:100'],
+            'payment_method'   => ['required', Rule::in(PettyCashExpense::PAYMENT_METHODS)],
+            'currency'         => ['required', Rule::in(array_keys(\App\Modules\Finance\Models\Requisition::CURRENCIES))],
+            // Con sustento se exige el número del comprobante; sin sustento se guarda sin él
+            'document_number'  => [$noSupport ? 'nullable' : 'required', 'string', 'max:50'],
+            // DNI (8) o RUC (11) del colaborador o tercero
+            'ruc'              => ['nullable', 'regex:/^(\d{8}|\d{11})$/'],
+            'beneficiary_type' => ['nullable', Rule::in(PettyCashExpense::BENEFICIARY_TYPES)],
+            'employee_id'      => [$colaborador ? 'required' : 'nullable', Rule::exists('users', 'id')->where('tenant_id', current_tenant_id_or_null())],
+            'authorized_by_id' => ['nullable', Rule::exists('signatories', 'user_id')->where('tenant_id', current_tenant_id_or_null())->where('is_active', true)->where('can_authorize', true)],
+        ]), $messages + [
+            'document_number.required' => 'Con sustento, indica el número del comprobante.',
+            'ruc.regex'                => 'El DNI tiene 8 dígitos y el RUC 11.',
+            'employee_id.required'     => 'Elige al colaborador.',
+        ], $names + ['branch_id' => 'la agencia', 'movement' => 'el movimiento', 'expense_type' => 'el tipo de gasto', 'category' => 'el concepto',
+            'payment_method' => 'el medio de pago', 'currency' => 'la moneda', 'document_number' => 'el número de comprobante', 'ruc' => 'el DNI o RUC',
+            'employee_id' => 'el colaborador', 'authorized_by_id' => 'quién autoriza']);
+
+        if ($noSupport) {
+            $data['document_number'] = null;
+        } else {
+            // El mismo comprobante del mismo emisor no se registra dos veces
+            $duplicate = PettyCashExpense::where('document_type', $data['document_type'])->where('document_number', $data['document_number'])
+                ->where('ruc', $data['ruc'] ?? null)->when($current, fn ($q) => $q->whereKeyNot($current->id))->value('receipt_number');
+            if ($duplicate) {
+                throw ValidationException::withMessages(['document_number' => "Ese comprobante ya está registrado (recibo N.º {$duplicate})."]);
+            }
+        }
+        if ($colaborador) {
+            $employee = User::find($data['employee_id']);
+            $data['beneficiary'] = Str::limit($employee->full_name, 150, '');
+            $data['ruc'] ??= preg_match('/^(\d{8}|\d{11})$/', (string) $employee->document_number) ? $employee->document_number : null;
+        } else {
+            $data['employee_id'] = null;
+        }
+        $data['category'] = PettyCashConcept::remember($data['category']);
+
+        return $data;
     }
 
     /** Reglas del gasto: las mismas para el registro manual y para cada fila importada */

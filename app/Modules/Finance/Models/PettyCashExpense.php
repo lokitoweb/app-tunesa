@@ -2,22 +2,63 @@
 
 namespace App\Modules\Finance\Models;
 
+use App\Modules\Core\Models\Branch;
 use App\Modules\Core\Models\Concerns\BelongsToTenant;
+use App\Modules\Core\Models\User;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
-/** Gasto de caja chica con recibo correlativo por empresa (Fcaja_chica) */
+/**
+ * Movimiento de caja chica con recibo correlativo por empresa (Fcaja_chica): ingreso (reposición) o egreso
+ * (gasto) de una agencia. description es la glosa y category el concepto (maestro PettyCashConcept).
+ */
 class PettyCashExpense extends Model
 {
     use BelongsToTenant, SoftDeletes;
 
-    public const DOCUMENT_TYPES = ['BOLETA', 'FACTURA', 'RECIBO', 'TICKET', 'SIN COMPROBANTE'];
+    /** Informe Esolutionsnet 3.1; RECIBO y SIN COMPROBANTE quedan por los registros de antes */
+    public const DOCUMENT_TYPES = ['R.E.', 'BOLETA', 'FACTURA', 'NOTA DE PEDIDO', 'TICKET', 'RECIBO HONORARIOS', 'RECIBO', 'OTROS', 'SIN COMPROBANTE'];
+
+    /** Sin sustento: se guarda sin comprobante formal (movilidad, gastos menores) */
+    public const NO_SUPPORT = 'SIN COMPROBANTE';
+
     public const CASH_BOXES = ['CAJA EFECTIVO', 'CAJA PASAJES', 'CAJA ENCOMIENDAS', 'CAJA TOURS'];
+
+    public const MOVEMENTS = ['INGRESO', 'EGRESO'];
+
+    public const EXPENSE_TYPES = ['GASTO VENTAS', 'GASTOS OPERATIVOS', 'GASTO FINANCIERO', 'GASTOS ADMINISTRATIVOS', 'OTROS GASTOS', 'INGRESO POR VENTAS'];
+
+    public const PAYMENT_METHODS = ['EFECTIVO', 'YAPE', 'TRANSFERENCIA', 'TARJETA'];
+
+    public const BENEFICIARY_TYPES = ['COLABORADOR', 'TERCERO'];
 
     protected $fillable = [
         'tenant_id', 'receipt_number', 'date', 'description', 'category', 'beneficiary', 'document_type', 'document_number',
         'ruc', 'amount', 'cash_box', 'voucher_path', 'created_by',
+        'branch_id', 'movement', 'expense_type', 'payment_method', 'beneficiary_type', 'employee_id', 'authorized_by_id', 'currency',
     ];
 
     protected $casts = ['date' => 'date', 'amount' => 'decimal:2'];
+
+    public function branch(): BelongsTo
+    {
+        return $this->belongsTo(Branch::class);
+    }
+
+    public function creator(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'created_by');
+    }
+
+    public function authorizer(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'authorized_by_id');
+    }
+
+    /** Saldo en SQL: ingresos suman, egresos restan */
+    public static function balanceSql(): string
+    {
+        return "SUM(CASE WHEN movement = 'INGRESO' THEN amount ELSE -amount END)";
+    }
 }

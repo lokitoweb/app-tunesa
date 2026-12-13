@@ -201,7 +201,10 @@ class TreasuryFlowTest extends TestCase
         $this->seedRoles();
         $acme = $this->makeTenant('acme');
         $accountant = $this->makeUser($acme, 'accountant');
-        $data = ['date' => now()->toDateString(), 'description' => 'Útiles de oficina', 'document_type' => 'BOLETA', 'amount' => 45.5, 'cash_box' => 'CAJA EFECTIVO'];
+        $branch = $this->makeBranch($acme);
+        // Sin sustento: sin número de comprobante (no choca como duplicado al repetir)
+        $data = ['date' => now()->toDateString(), 'description' => 'Útiles de oficina', 'document_type' => 'SIN COMPROBANTE', 'amount' => 45.5, 'cash_box' => 'CAJA EFECTIVO',
+            'branch_id' => $branch->id, 'movement' => 'EGRESO', 'expense_type' => 'GASTOS ADMINISTRATIVOS', 'category' => 'Útiles', 'payment_method' => 'EFECTIVO', 'currency' => 'PEN'];
 
         $this->actingAs($accountant)->post('/petty-cash', $data + ['voucher' => UploadedFile::fake()->image('boleta.jpg')])->assertSessionHasNoErrors();
         $this->actingAs($accountant)->post('/petty-cash', array_merge($data, ['amount' => 10]))->assertSessionHasNoErrors();

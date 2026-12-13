@@ -101,6 +101,9 @@ Route::middleware(['auth', 'web.tenant', 'can:fixed_costs.manage'])->prefix('pet
     // Importar Archivo (Fcaja_chica): revisar antes de Procesar Carga; no guarda nada
     Route::post('/import/preview', [PettyCashWebController::class, 'preview'])->name('import.preview')->middleware('throttle:20,1');
     Route::get('/template', [PettyCashWebController::class, 'template'])->name('template');
+    // Consulta rápida de DNI (RENIEC) o RUC (SUNAT) del tercero: la misma de Proveedores
+    Route::get('/ruc/{ruc}', [SupplierWebController::class, 'lookupRuc'])->name('ruc')->where('ruc', '\d{11}')->middleware('throttle:30,1');
+    Route::get('/dni/{dni}', [SupplierWebController::class, 'lookupDni'])->name('dni')->where('dni', '\d{8}')->middleware('throttle:30,1');
     Route::post('/{id}', [PettyCashWebController::class, 'update'])->name('update')->whereNumber('id'); // POST: lleva archivo
     Route::delete('/{id}', [PettyCashWebController::class, 'destroy'])->name('destroy')->whereNumber('id');
     Route::get('/{id}/voucher', [PettyCashWebController::class, 'voucher'])->name('voucher')->whereNumber('id');

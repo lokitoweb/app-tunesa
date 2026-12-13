@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref } from 'vue';
 import axios from 'axios';
-import { router, useForm } from '@inertiajs/vue3';
+import { router, useForm, usePage } from '@inertiajs/vue3';
 import AppLayout from '@/Modules/Core/Layouts/AppLayout.vue';
 import AppModal from '@/Modules/Core/Components/AppModal.vue';
 import Pagination from '@/Modules/Core/Components/Pagination.vue';
@@ -16,7 +16,14 @@ const props = defineProps({
     filters: { type: Object, default: () => ({}) },
     options: { type: Object, required: true },
     categories: { type: Array, default: () => [] },
+    income: { type: Number, default: 0 },
+    balances: { type: Array, default: () => [] },
+    branches: { type: Array, default: () => [] },
+    my_branch: { type: Number, default: null },
+    employees: { type: Array, default: () => [] },
+    authorizers: { type: Array, default: () => [] },
 });
+const page = usePage();
 
 const { ask } = useConfirm();
 const { ensureTenant } = useTenantPicker();
@@ -25,17 +32,50 @@ const today = new Date().toLocaleDateString('en-CA') // fecha local (toISOString
 
 const showForm = ref(false);
 const fileInput = ref(null);
-const blank = () => ({ id: null, date: today, description: '', category: '', beneficiary: '', document_type: 'BOLETA', document_number: '', ruc: '', amount: '', cash_box: props.filters.box || 'CAJA EFECTIVO', voucher: null });
+const blank = () => ({
+    id: null, date: today, description: '', category: '', beneficiary: '', document_type: 'BOLETA', document_number: '', ruc: '', amount: '', cash_box: props.filters.box || 'CAJA EFECTIVO', voucher: null,
+    branch_id: props.filters.branch || props.my_branch || '', movement: 'EGRESO', expense_type: '', payment_method: 'EFECTIVO', beneficiary_type: 'TERCERO', employee_id: '', authorized_by_id: '', currency: 'PEN',
+});
 const form = useForm(blank());
+// ¿Tiene sustento? No = SIN COMPROBANTE (sin número); Sí = tipo y número obligatorios
+const supportTypes = computed(() => props.options.document_types.filter((d) => d !== props.options.no_support));
+const hasSupport = computed({
+    get: () => form.document_type !== props.options.no_support,
+    set: (v) => { form.document_type = v ? 'BOLETA' : props.options.no_support; },
+});
+// Colaborador: se busca por nombre o DNI y se guarda su id
+const employeeQuery = ref('');
+function pickEmployee() {
+    const e = props.employees.find((x) => `${x.name}${x.document ? ' · ' + x.document : ''}` === employeeQuery.value);
+    form.employee_id = e ? e.id : '';
+}
+// Consulta rápida RENIEC (DNI) / SUNAT (RUC)
+const looking = ref(false);
+const lookupMsg = ref('');
+async function lookup() {
+    looking.value = true;
+    lookupMsg.value = '';
+    try {
+        const { data } = await axios.get(`/petty-cash/${form.ruc.length === 8 ? 'dni' : 'ruc'}/${form.ruc}`);
+        form.beneficiary = data.data?.name || form.beneficiary;
+        lookupMsg.value = data.data?.name ? 'Encontrado.' : '';
+    } catch (e) {
+        lookupMsg.value = e.response?.data?.message || 'No se pudo consultar.';
+    } finally {
+        looking.value = false;
+    }
+}
 
 function go(params) {
-    router.get('/petty-cash', { month: props.filters.month, box: props.filters.box || undefined, ...params }, { preserveState: true, replace: true });
+    router.get('/petty-cash', { month: props.filters.month, box: props.filters.box || undefined, branch: props.filters.branch || undefined, ...params }, { preserveState: true, replace: true });
 }
 
 function openCreate() {
     if (!ensureTenant({ message: 'El gasto se registra en una empresa.' })) return;
     showImport.value = false;
     Object.assign(form, blank());
+    employeeQuery.value = '';
+    lookupMsg.value = '';
     form.clearErrors();
     if (fileInput.value) fileInput.value.value = '';
     showForm.value = true;
@@ -43,6 +83,9 @@ function openCreate() {
 function openEdit(e) {
     showImport.value = false;
     Object.assign(form, { ...blank(), ...Object.fromEntries(Object.entries(e).map(([k, v]) => [k, v ?? ''])), voucher: null });
+    const emp = props.employees.find((x) => x.id === e.employee_id);
+    employeeQuery.value = emp ? `${emp.name}${emp.document ? ' · ' + emp.document : ''}` : '';
+    lookupMsg.value = '';
     form.clearErrors();
     if (fileInput.value) fileInput.value.value = '';
     showForm.value = true;
@@ -90,7 +133,7 @@ function submitImport() {
 }
 
 async function destroy(e) {
-    const ok = await ask({ title: '¿Eliminar gasto?', message: `Recibo N.º ${e.receipt_number} · ${money(e.amount)}`, confirmText: 'Sí, eliminar', variant: 'danger', icon: 'bi bi-trash3-fill' });
+    const ok = await ask({ title: '¿Eliminar gasto?', message: `Recibo N.º ${e.receipt_number} · ${money(e.amount, e.currency)}`, confirmText: 'Sí, eliminar', variant: 'danger', icon: 'bi bi-trash3-fill' });
     if (ok) router.delete(`/petty-cash/${e.id}`, { preserveScroll: true });
 }
 </script>
@@ -100,11 +143,11 @@ async function destroy(e) {
         <header class="page-head">
             <div class="page-head-text">
                 <h1 class="page-title">Caja chica</h1>
-                <p class="page-subtitle">Gastos menores con recibo correlativo y su comprobante.</p>
+                <p class="page-subtitle">Ingresos y egresos por agencia, con recibo correlativo, comprobante y saldo.</p>
             </div>
             <div class="page-actions">
                 <button type="button" class="btn btn-light border" :aria-expanded="showImport" @click="openImport"><i class="bi bi-file-earmark-spreadsheet me-1"></i>Importar Excel</button>
-                <button type="button" class="btn btn-primary" @click="openCreate"><i class="bi bi-plus-lg me-1"></i>Registrar gasto</button>
+                <button type="button" class="btn btn-primary" @click="openCreate"><i class="bi bi-plus-lg me-1"></i>Registrar movimiento</button>
             </div>
         </header>
 
@@ -116,10 +159,22 @@ async function destroy(e) {
                     <option value="">Todas las cajas</option>
                     <option v-for="b in options.cash_boxes" :key="b" :value="b">{{ b }}</option>
                 </select>
+                <select class="form-select w-auto" :value="filters.branch || ''" aria-label="Agencia" @change="go({ branch: $event.target.value || undefined })">
+                    <option value="">Todas las agencias</option>
+                    <option v-for="b in branches" :key="b.id" :value="b.id">{{ b.name }}</option>
+                </select>
                 <div class="ms-auto text-end">
-                    <div class="dash-kpi-label">Total del mes</div>
+                    <div class="dash-kpi-label">Ingresos del mes</div>
+                    <div class="cell-amount fs-5 text-success">{{ money(income) }}</div>
+                </div>
+                <div class="text-end">
+                    <div class="dash-kpi-label">Egresos del mes</div>
                     <div class="cell-amount fs-5">{{ money(total) }}</div>
                 </div>
+            </div>
+            <div v-if="balances.length" class="surface-foot justify-content-start gap-2 flex-wrap">
+                <span class="small fw-semibold">Saldo por agencia:</span>
+                <span v-for="b in balances" :key="`${b.branch}-${b.currency}`" class="status-pill" :class="b.balance < 0 ? 'tone-rose' : 'tone-emerald'">{{ b.branch }} · {{ money(b.balance, b.currency) }}</span>
             </div>
             <div v-if="Object.keys(by_box).length > 1" class="surface-foot justify-content-start gap-2">
                 <span v-for="(t, b) in by_box" :key="b" class="status-pill tone-neutral">{{ b }} · {{ money(t) }}</span>
@@ -130,7 +185,7 @@ async function destroy(e) {
                     <div class="table-responsive">
                         <table class="table data-table table-cards align-middle mb-0">
                             <thead>
-                                <tr><th>Recibo</th><th>Concepto</th><th>Comprobante</th><th class="text-end">Monto</th><th class="text-end"><span class="visually-hidden">Acciones</span></th></tr>
+                                <tr><th>Recibo</th><th>Glosa / concepto</th><th>Comprobante</th><th class="text-end">Monto</th><th class="text-end"><span class="visually-hidden">Acciones</span></th></tr>
                             </thead>
                             <tbody>
                                 <tr v-for="e in expenses.data" :key="e.id">
@@ -138,11 +193,12 @@ async function destroy(e) {
                                     <td data-label="Concepto" class="cell-main">
                                         <div class="min-w-0">
                                             <div class="cell-title fw-medium text-truncate">{{ e.description }}</div>
-                                            <div class="cell-sub text-truncate">{{ e.category || '—' }}<span v-if="e.beneficiary"> · {{ e.beneficiary }}</span> · {{ e.cash_box }}</div>
+                                            <div class="cell-sub text-truncate">{{ e.category || '—' }}<span v-if="e.expense_type"> · {{ e.expense_type }}</span><span v-if="e.beneficiary"> · {{ e.beneficiary }}</span> · {{ e.cash_box }}</div>
+                                            <div class="cell-sub text-truncate"><span v-if="e.branch"><i class="bi bi-shop me-1"></i>{{ e.branch }}</span><span v-if="e.payment_method"> · {{ e.payment_method }}</span><span v-if="e.authorized_by_name"> · Autoriza {{ e.authorized_by_name }}</span></div>
                                         </div>
                                     </td>
                                     <td data-label="Comprobante" class="small">{{ e.document_type }} {{ e.document_number }}<div v-if="e.ruc" class="cell-sub font-monospace">{{ e.ruc }}</div></td>
-                                    <td data-label="Monto" class="text-end text-nowrap"><span class="cell-amount">{{ money(e.amount) }}</span></td>
+                                    <td data-label="Monto" class="text-end text-nowrap"><span class="cell-amount" :class="{ 'text-success': e.movement === 'INGRESO' }">{{ e.movement === 'INGRESO' ? '+' : '−' }} {{ money(e.amount, e.currency) }}</span></td>
                                     <td class="cell-actions">
                                         <div class="row-actions">
                                             <a v-if="e.has_voucher" :href="`/petty-cash/${e.id}/voucher`" target="_blank" rel="noopener" class="icon-btn" title="Ver comprobante" aria-label="Ver comprobante"><i class="bi bi-file-earmark-arrow-down"></i></a>
@@ -155,8 +211,8 @@ async function destroy(e) {
                                     <td colspan="5">
                                         <div class="dash-empty">
                                             <span class="dash-empty-icon"><i class="bi bi-wallet2"></i></span>
-                                            <p class="dash-empty-title">No hay gastos en este mes</p>
-                                            <p class="dash-empty-text">Registra un gasto o impórtalos desde Excel.</p>
+                                            <p class="dash-empty-title">No hay movimientos en este mes</p>
+                                            <p class="dash-empty-text">Registra un ingreso o gasto, o impórtalos desde Excel.</p>
                                         </div>
                                     </td>
                                 </tr>
@@ -164,7 +220,7 @@ async function destroy(e) {
                         </table>
                     </div>
                     <footer class="surface-foot">
-                        <span class="small text-body-secondary">{{ expenses.total }} gasto(s)</span>
+                        <span class="small text-body-secondary">{{ expenses.total }} movimiento(s)</span>
                         <Pagination :paginator="expenses" />
                     </footer>
         </section>
@@ -221,48 +277,128 @@ async function destroy(e) {
                 </template>
             </AppModal>
 
-            <AppModal :show="showForm" :title="form.id ? 'Editar gasto' : 'Registrar gasto'" :subtitle="form.id ? `Recibo N.º ${String(form.receipt_number || '').padStart(5, '0')}` : 'El recibo correlativo se asigna al guardar.'" :busy="form.processing" @close="showForm = false">
+            <AppModal :show="showForm" :title="form.id ? 'Editar movimiento' : 'Registrar movimiento'" :subtitle="form.id ? `Recibo N.º ${String(form.receipt_number || '').padStart(5, '0')}` : 'El recibo correlativo se asigna al guardar.'" :busy="form.processing" @close="showForm = false">
                     <form id="pc-expense-form" class="row g-3" novalidate @submit.prevent="submit">
+                            <div class="col-sm-6">
+                                <label class="form-label" for="pc-branch">Agencia *</label>
+                                <select id="pc-branch" v-model="form.branch_id" class="form-select" :class="{ 'is-invalid': form.errors.branch_id }">
+                                    <option value="" disabled>Elige…</option>
+                                    <option v-for="b in branches" :key="b.id" :value="b.id">{{ b.name }}</option>
+                                </select>
+                                <div class="invalid-feedback">{{ form.errors.branch_id }}</div>
+                            </div>
                             <div class="col-sm-6">
                                 <label class="form-label" for="pc-date">Fecha *</label>
                                 <input id="pc-date" v-model="form.date" type="date" :max="today" class="form-control" :class="{ 'is-invalid': form.errors.date }" />
                                 <div class="invalid-feedback">{{ form.errors.date }}</div>
                             </div>
                             <div class="col-sm-6">
-                                <label class="form-label" for="pc-amount">Monto (S/) *</label>
-                                <input id="pc-amount" v-model="form.amount" type="number" min="0" step="0.01" class="form-control" :class="{ 'is-invalid': form.errors.amount }" />
-                                <div class="invalid-feedback">{{ form.errors.amount }}</div>
-                            </div>
-                            <div class="col-12">
-                                <label class="form-label" for="pc-desc">Concepto *</label>
-                                <input id="pc-desc" v-model="form.description" class="form-control" :class="{ 'is-invalid': form.errors.description }" maxlength="250" />
-                                <div class="invalid-feedback">{{ form.errors.description }}</div>
+                                <span class="form-label d-block">Usuario</span>
+                                <div class="form-control-plaintext py-1">{{ form.id ? form.created_by_name || '—' : page.props.auth?.name }}</div>
                             </div>
                             <div class="col-sm-6">
-                                <label class="form-label" for="pc-cat">Categoría</label>
-                                <input id="pc-cat" v-model="form.category" class="form-control" list="pc-categories" maxlength="100" />
+                                <span class="form-label d-block">Movimiento *</span>
+                                <div class="btn-group w-100" role="group" aria-label="Movimiento">
+                                    <template v-for="m in options.movements" :key="m">
+                                        <input :id="`pc-mov-${m}`" v-model="form.movement" type="radio" class="btn-check" :value="m" />
+                                        <label class="btn btn-outline-primary" :for="`pc-mov-${m}`">{{ m === 'INGRESO' ? 'Ingreso' : 'Egreso' }}</label>
+                                    </template>
+                                </div>
+                            </div>
+                            <div class="col-sm-6">
+                                <label class="form-label" for="pc-type">Tipo de gasto *</label>
+                                <select id="pc-type" v-model="form.expense_type" class="form-select" :class="{ 'is-invalid': form.errors.expense_type }">
+                                    <option value="" disabled>Elige…</option>
+                                    <option v-for="t in options.expense_types" :key="t" :value="t">{{ t }}</option>
+                                </select>
+                                <div class="invalid-feedback">{{ form.errors.expense_type }}</div>
+                            </div>
+                            <div class="col-sm-6">
+                                <label class="form-label" for="pc-cat">Concepto *</label>
+                                <input id="pc-cat" v-model="form.category" class="form-control text-uppercase" list="pc-categories" maxlength="100" :class="{ 'is-invalid': form.errors.category }" placeholder="Elige o escribe uno nuevo" />
                                 <datalist id="pc-categories"><option v-for="c in categories" :key="c" :value="c" /></datalist>
+                                <div class="invalid-feedback">{{ form.errors.category }}</div>
+                            </div>
+                            <div class="col-sm-6">
+                                <label class="form-label" for="pc-pay">Medio de pago *</label>
+                                <select id="pc-pay" v-model="form.payment_method" class="form-select" :class="{ 'is-invalid': form.errors.payment_method }">
+                                    <option v-for="m in options.payment_methods" :key="m" :value="m">{{ m }}</option>
+                                </select>
+                                <div class="invalid-feedback">{{ form.errors.payment_method }}</div>
                             </div>
                             <div class="col-sm-6">
                                 <label class="form-label" for="pc-box">Caja *</label>
                                 <select id="pc-box" v-model="form.cash_box" class="form-select"><option v-for="b in options.cash_boxes" :key="b" :value="b">{{ b }}</option></select>
                             </div>
                             <div class="col-12">
-                                <label class="form-label" for="pc-ben">Beneficiario</label>
-                                <input id="pc-ben" v-model="form.beneficiary" class="form-control" maxlength="150" />
+                                <div class="form-check form-switch">
+                                    <input id="pc-support" v-model="hasSupport" class="form-check-input" type="checkbox" role="switch" />
+                                    <label class="form-check-label" for="pc-support">¿Tiene sustento? <span class="text-body-secondary small">{{ hasSupport ? 'Sí: indica el comprobante' : 'No: se guarda sin comprobante (movilidad, gastos menores)' }}</span></label>
+                                </div>
                             </div>
-                            <div class="col-sm-5">
-                                <label class="form-label" for="pc-doc">Comprobante *</label>
-                                <select id="pc-doc" v-model="form.document_type" class="form-select"><option v-for="d in options.document_types" :key="d" :value="d">{{ d }}</option></select>
+                            <template v-if="hasSupport">
+                                <div class="col-sm-5">
+                                    <label class="form-label" for="pc-doc">Tipo de documento *</label>
+                                    <select id="pc-doc" v-model="form.document_type" class="form-select"><option v-for="d in supportTypes" :key="d" :value="d">{{ d }}</option></select>
+                                </div>
+                                <div class="col-sm-7">
+                                    <label class="form-label" for="pc-docn">Documento (serie y número) *</label>
+                                    <input id="pc-docn" v-model.trim="form.document_number" class="form-control font-monospace" maxlength="50" placeholder="001-545646" :class="{ 'is-invalid': form.errors.document_number }" />
+                                    <div class="invalid-feedback">{{ form.errors.document_number }}</div>
+                                </div>
+                            </template>
+                            <div class="col-sm-6">
+                                <span class="form-label d-block">Cliente / beneficiario</span>
+                                <div class="btn-group w-100" role="group" aria-label="Tipo de beneficiario">
+                                    <template v-for="t in options.beneficiary_types" :key="t">
+                                        <input :id="`pc-ben-${t}`" v-model="form.beneficiary_type" type="radio" class="btn-check" :value="t" />
+                                        <label class="btn btn-outline-secondary" :for="`pc-ben-${t}`">{{ t === 'COLABORADOR' ? 'Colaborador' : 'Tercero' }}</label>
+                                    </template>
+                                </div>
                             </div>
-                            <div class="col-sm-7">
-                                <label class="form-label" for="pc-docn">N.º comprobante</label>
-                                <input id="pc-docn" v-model="form.document_number" class="form-control font-monospace" maxlength="50" />
+                            <div v-if="form.beneficiary_type === 'COLABORADOR'" class="col-sm-6">
+                                <label class="form-label" for="pc-emp">Colaborador *</label>
+                                <input id="pc-emp" v-model="employeeQuery" class="form-control" list="pc-employees" placeholder="Busca por nombre o DNI" :class="{ 'is-invalid': form.errors.employee_id }" @change="pickEmployee" />
+                                <datalist id="pc-employees"><option v-for="e in employees" :key="e.id" :value="`${e.name}${e.document ? ' · ' + e.document : ''}`" /></datalist>
+                                <div class="invalid-feedback">{{ form.errors.employee_id }}</div>
+                            </div>
+                            <template v-else>
+                                <div class="col-sm-6">
+                                    <label class="form-label" for="pc-ruc">DNI / RUC</label>
+                                    <div class="input-group">
+                                        <input id="pc-ruc" v-model.trim="form.ruc" class="form-control font-monospace" :class="{ 'is-invalid': form.errors.ruc }" inputmode="numeric" maxlength="11" />
+                                        <button type="button" class="btn btn-outline-secondary" :disabled="looking || ![8, 11].includes(form.ruc.length)" title="Consultar en RENIEC / SUNAT" @click="lookup"><i class="bi bi-search"></i></button>
+                                    </div>
+                                    <div v-if="form.errors.ruc" class="small text-danger">{{ form.errors.ruc }}</div>
+                                    <div v-else-if="lookupMsg" class="small text-body-secondary">{{ lookupMsg }}</div>
+                                </div>
+                                <div class="col-12">
+                                    <label class="form-label" for="pc-ben">Nombre o razón social</label>
+                                    <input id="pc-ben" v-model="form.beneficiary" class="form-control" maxlength="150" />
+                                </div>
+                            </template>
+                            <div class="col-12">
+                                <label class="form-label" for="pc-desc">Glosa *</label>
+                                <textarea id="pc-desc" v-model="form.description" rows="2" class="form-control" :class="{ 'is-invalid': form.errors.description }" maxlength="250" placeholder="Motivo del ingreso o gasto"></textarea>
+                                <div class="invalid-feedback">{{ form.errors.description }}</div>
                             </div>
                             <div class="col-12">
-                                <label class="form-label" for="pc-ruc">RUC del emisor</label>
-                                <input id="pc-ruc" v-model.trim="form.ruc" class="form-control font-monospace" :class="{ 'is-invalid': form.errors.ruc }" inputmode="numeric" maxlength="11" />
-                                <div class="invalid-feedback">{{ form.errors.ruc }}</div>
+                                <label class="form-label" for="pc-auth">Autorizado por</label>
+                                <select id="pc-auth" v-model="form.authorized_by_id" class="form-select" :class="{ 'is-invalid': form.errors.authorized_by_id }">
+                                    <option value="">—</option>
+                                    <option v-for="a in authorizers" :key="a.id" :value="a.id">{{ a.name }}</option>
+                                </select>
+                                <div class="invalid-feedback">{{ form.errors.authorized_by_id }}</div>
+                                <div v-if="!authorizers.length" class="form-text">Se configuran en Firmas (apoderados que autorizan pagos).</div>
+                            </div>
+                            <div class="col-sm-4">
+                                <label class="form-label" for="pc-cur">Moneda *</label>
+                                <select id="pc-cur" v-model="form.currency" class="form-select"><option v-for="(label, code) in options.currencies" :key="code" :value="code">{{ label }}</option></select>
+                            </div>
+                            <div class="col-sm-8">
+                                <label class="form-label" for="pc-amount">Monto *</label>
+                                <input id="pc-amount" v-model="form.amount" type="number" min="0" step="0.01" class="form-control" :class="{ 'is-invalid': form.errors.amount }" />
+                                <div class="invalid-feedback">{{ form.errors.amount }}</div>
                             </div>
                             <div class="col-12">
                                 <label class="form-label" for="pc-file">Foto o PDF del comprobante (máx. 5 MB){{ form.id ? ' — reemplaza el actual' : '' }}</label>
@@ -273,7 +409,7 @@ async function destroy(e) {
                 <template #footer>
                     <button type="button" class="btn btn-light border" @click="showForm = false">Cancelar</button>
                     <button type="submit" form="pc-expense-form" class="btn btn-primary" :disabled="form.processing">
-                                <span v-if="form.processing" class="spinner-border spinner-border-sm me-1"></span>{{ form.id ? 'Guardar cambios' : 'Registrar gasto' }}
+                                <span v-if="form.processing" class="spinner-border spinner-border-sm me-1"></span>{{ form.id ? 'Guardar cambios' : 'Registrar' }}
                     </button>
                 </template>
             </AppModal>
