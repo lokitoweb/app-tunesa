@@ -143,8 +143,9 @@ class PayrollPaymentsTest extends TestCase
         $first->update(['stage' => 'paid']);
 
         // sisgere FrmRegrrhh › Planilla: # Operación, Colaborador, Orden Pago, F. Prog, F. Pago, Ciudad, Cargo, Monto a depositar, Banco, CCI
+        // SUELDO ACUMULADO = lo ya pagado en el mes (informe Esolutionsnet, ADJ1): 1500 de Ana; SUELDOS A PAGAR del periodo: 1000
         $this->actingAs($hr)->get('/payroll-payments?period=2026-09')->assertInertia(fn ($p) => $p
-            ->where('summary', ['employees' => 2, 'accumulated' => 2500, 'to_pay' => 1000])
+            ->where('summary', ['employees' => 2, 'accumulated' => 1500, 'to_pay' => 1000])
             ->where('payments.0.code', $first->code())->where('payments.0.order', 'OP-' . $first->code() . '-01')
             ->where('payments.0.scheduled_for', now(tenant_timezone())->format('d/m/Y'))->where('payments.0.paid_at', '30/09/2026')
             ->where('payments.0.city', 'TRUJILLO')->where('payments.0.position', 'CONDUCTOR')->where('payments.0.amount', 1500)
@@ -158,8 +159,8 @@ class PayrollPaymentsTest extends TestCase
         $this->actingAs($otherHr)->post('/payroll-payments/import', ['period' => '2026-09', 'concept' => 'HABERES', 'due_date' => '2026-09-30',
             'file' => $this->xlsx([['40000004', 'Ajeno', 700]])])->assertSessionHasNoErrors();
         $this->actingAs($otherHr)->get('/payroll-payments?period=2026-09')->assertInertia(fn ($p) => $p->has('payments', 1)
-            ->where('summary', ['employees' => 1, 'accumulated' => 700, 'to_pay' => 700]));
-        $this->actingAs($hr)->get('/payroll-payments?period=2026-09')->assertInertia(fn ($p) => $p->has('payments', 2)->where('summary.accumulated', 2500));
+            ->where('summary', ['employees' => 1, 'accumulated' => 0, 'to_pay' => 700]));
+        $this->actingAs($hr)->get('/payroll-payments?period=2026-09')->assertInertia(fn ($p) => $p->has('payments', 2)->where('summary.accumulated', 1500));
 
         // Reportes: el listado de colaboradores existente (Crcolaboradores) con código, dirección, tipo y CCI, solo de la empresa
         $sheet = \PhpOffice\PhpSpreadsheet\IOFactory::load($this->actingAs($hr)->get('/finance-reports/employees?from=2026-09-01&to=2026-09-30&regime=all')

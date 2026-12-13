@@ -152,6 +152,9 @@ Route::middleware(['auth', 'web.tenant', 'can:fuel.manage'])->prefix('fuel')->na
 Route::middleware(['auth', 'web.tenant', 'can:payroll.payments'])->prefix('payroll-payments')->name('payroll-payments.')->group(function () {
     Route::get('/', [PayrollPaymentWebController::class, 'index'])->name('index');
     Route::post('/import', [PayrollPaymentWebController::class, 'import'])->name('import')->middleware('throttle:10,1');
+    // Grilla ADJ1: generar las órdenes del periodo y programar el pago de los marcados (el mismo día)
+    Route::post('/generate', [PayrollPaymentWebController::class, 'generate'])->name('generate')->middleware('throttle:10,1');
+    Route::post('/schedule', [PayrollPaymentWebController::class, 'schedule'])->name('schedule')->middleware('throttle:20,1');
     Route::get('/template', [PayrollPaymentWebController::class, 'template'])->name('template');
 });
 

@@ -35,7 +35,8 @@ class PayrollPaymentIssuer
     }
 
     /** Llamar dentro de una transacción */
-    public function issue(Tenant $tenant, User $employee, float $amount, string $period, string $concept, string $dueDate, User $hr): Requisition
+    /** $schedule false: queda por programar (la grilla de planilla programa después solo a los marcados) */
+    public function issue(Tenant $tenant, User $employee, float $amount, string $period, string $concept, string $dueDate, User $hr, bool $schedule = true): Requisition
     {
         [$year, $month] = explode('-', $period);
         $label = Requisition::PAYROLL_CONCEPTS[$concept];
@@ -56,9 +57,8 @@ class PayrollPaymentIssuer
         $r->paymentInstallments()->create([
             'tenant_id' => $r->tenant_id, 'installment' => 1, 'due_date' => $dueDate, 'amount' => $amount,
             'status' => 'pending', 'payment_method' => 'TRANSFERENCIA', 'registered_by' => $hr->full_name,
-            // sisgere FrmRegrrhh: la planilla queda programada al generarse (generar_programacion con Now)
-            'scheduled_for' => now(tenant_timezone())->toDateString(), 'scheduled_by' => $hr->full_name,
-        ]);
+        // sisgere FrmRegrrhh: la planilla importada queda programada al generarse (generar_programacion con Now)
+        ] + ($schedule ? ['scheduled_for' => now(tenant_timezone())->toDateString(), 'scheduled_by' => $hr->full_name] : []));
 
         return $r;
     }

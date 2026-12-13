@@ -155,6 +155,8 @@ final class Labels
         'requisition.invoiced'               => ['Factura registrada', 'primary', 'receipt'],
         'requisition.attached'               => ['Comprobante adjuntado al requerimiento', 'primary', 'paperclip'],
         'payroll.imported'                   => ['Planilla enviada a Tesorería', 'success', 'people'],
+        'payroll.generated'                  => ['Planilla generada desde la grilla', 'success', 'people'],
+        'payroll.scheduled'                  => ['Pagos de planilla programados', 'primary', 'calendar-check'],
         'fuel.created'                       => ['Carga de combustible registrada', 'success', 'fuel-pump'],
         'fuel.updated'                       => ['Carga de combustible actualizada', 'primary', 'fuel-pump'],
         'fuel.deleted'                       => ['Carga de combustible eliminada', 'danger', 'fuel-pump'],

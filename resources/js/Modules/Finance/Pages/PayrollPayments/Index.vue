@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { Link, router, useForm } from '@inertiajs/vue3';
 import AppLayout from '@/Modules/Core/Layouts/AppLayout.vue';
 import AppModal from '@/Modules/Core/Components/AppModal.vue';
@@ -16,6 +16,8 @@ const props = defineProps({
     concepts: { type: Object, required: true },
     periods: { type: Array, default: () => [] },
     today: { type: String, required: true },
+    staff: { type: Array, default: () => [] },
+    concept: { type: String, default: 'HABERES' },
 });
 
 const { ensureTenant } = useTenantPicker();
@@ -38,7 +40,42 @@ function open() {
 function submit() {
     form.post('/payroll-payments/import', { preserveScroll: true, forceFormData: true, onSuccess: () => (showImport.value = false) });
 }
-const go = (period) => router.get('/payroll-payments', { period }, { preserveState: true, replace: true });
+const go = (period, concept = props.concept) => router.get('/payroll-payments', { period, concept }, { preserveState: true, replace: true });
+
+// ---------------------------------------------------------------- grilla ADJ1: editar, generar y programar
+// Personal sin el pago del periodo: monto, banco, cuenta y CCI editables (en blanco no cambia la cuenta del legajo)
+const picked = ref([]);
+const grid = useForm({ period: props.period, concept: props.concept, rows: [] });
+const toLines = (staff) => staff.map((s) => ({ ...s, bank_name: '', bank_account_number: '', interbank_code: '', amount: s.amount ?? '' }));
+const lines = ref(toLines(props.staff));
+// Al generar, cambiar de periodo o de concepto llegan otros datos: la grilla y lo marcado se rehacen
+watch(() => props.staff, (staff) => { lines.value = toLines(staff); });
+watch(() => props.payments, () => { picked.value = []; });
+const toGenerate = computed(() => lines.value.filter((l) => Number(l.amount) > 0));
+function generate() {
+    if (!ensureTenant({ message: 'La planilla se genera en una empresa.' })) return;
+    grid.period = props.period;
+    grid.concept = props.concept;
+    grid.rows = toGenerate.value.map((l) => ({ employee_id: l.employee_id, amount: l.amount, bank_name: l.bank_name, bank_account_number: l.bank_account_number, interbank_code: l.interbank_code }));
+    grid.post('/payroll-payments/generate', { preserveScroll: true });
+}
+const rowError = (l) => {
+    const i = toGenerate.value.indexOf(l);
+    return i < 0 ? null : ['employee_id', 'amount', 'bank_account_number', 'interbank_code'].map((f) => grid.errors[`rows.${i}.${f}`]).find(Boolean);
+};
+// Selección de a quién pagar: SUELDOS A PAGAR es la suma en vivo de los marcados
+const schedulable = computed(() => props.payments.filter((p) => p.can_schedule));
+const toPay = computed(() => props.payments.filter((p) => picked.value.includes(p.installment_id)).reduce((s, p) => s + p.amount - p.paid, 0));
+const allPicked = computed({
+    get: () => schedulable.value.length > 0 && schedulable.value.every((p) => picked.value.includes(p.installment_id)),
+    set: (v) => { picked.value = v ? schedulable.value.map((p) => p.installment_id) : []; },
+});
+const showSchedule = ref(false);
+const scheduling = useForm({ ids: [] });
+function schedule() {
+    scheduling.ids = picked.value;
+    scheduling.post('/payroll-payments/schedule', { preserveScroll: true, onSuccess: () => { showSchedule.value = false; picked.value = []; } });
+}
 
 // MES y AÑO como en sisgere FrmRegrrhh › Planilla
 const MONTHS = ['ENERO', 'FEBRERO', 'MARZO', 'ABRIL', 'MAYO', 'JUNIO', 'JULIO', 'AGOSTO', 'SETIEMBRE', 'OCTUBRE', 'NOVIEMBRE', 'DICIEMBRE'];
@@ -82,6 +119,12 @@ const setPeriod = (y, m) => go(`${y}-${m}`);
                         <option v-for="y in years" :key="y" :value="y">{{ y }}</option>
                     </select>
                 </div>
+                <div class="period-field">
+                    <label class="form-label mb-1" for="pp-concept-filter">Concepto</label>
+                    <select id="pp-concept-filter" class="form-select" :value="concept" @change="go(period, $event.target.value)">
+                        <option v-for="(label, key) in concepts" :key="key" :value="key">{{ label }}</option>
+                    </select>
+                </div>
                 <div v-if="periods.length" class="seg-tabs align-self-end" role="tablist" aria-label="Periodos con planilla">
                     <button v-for="p in periods" :key="p" type="button" role="tab" class="seg-tab" :class="{ 'is-active': p === period }" :aria-selected="p === period" @click="go(p)">{{ p }}</button>
                 </div>
@@ -100,7 +143,8 @@ const setPeriod = (y, m) => go(`${y}-${m}`);
             </article>
             <article class="dash-kpi-card">
                 <div class="dash-kpi-top"><span class="dash-kpi-label">SUELDOS A PAGAR</span><span class="dash-kpi-icon tone-rose"><i class="bi bi-hourglass-split"></i></span></div>
-                <div class="dash-kpi-value kpi-money">{{ money(summary.to_pay) }}</div>
+                <div class="dash-kpi-value kpi-money">{{ money(toPay) }}</div>
+                <div class="cell-sub">{{ picked.length }} marcado(s) · pendiente del periodo {{ money(summary.to_pay) }}</div>
             </article>
         </section>
 
@@ -114,12 +158,50 @@ const setPeriod = (y, m) => go(`${y}-${m}`);
             </div>
         </div>
 
+                <section v-if="lines.length" class="surface mb-3">
+                    <div class="surface-toolbar">
+                        <div>
+                            <span class="small fw-semibold">Personal sin pago de {{ concepts[concept] }} en {{ period }} ({{ lines.length }})</span>
+                            <div class="cell-sub">Monto del periodo anterior; corrige lo que cambie. Banco, cuenta y CCI en blanco dejan los del legajo; lo que escribas se guarda en el legajo verificado por RRHH.</div>
+                        </div>
+                        <button type="button" class="btn btn-sm btn-success ms-auto" :disabled="grid.processing || !toGenerate.length" @click="generate">
+                            <span v-if="grid.processing" class="spinner-border spinner-border-sm me-1"></span><i v-else class="bi bi-gear me-1"></i>Generar ({{ toGenerate.length }})
+                        </button>
+                    </div>
+                    <div v-if="grid.errors.rows" class="alert alert-danger small m-2 py-2">{{ grid.errors.rows }}</div>
+                    <div class="table-responsive" style="max-height: 420px">
+                        <table class="table table-sm data-table align-middle mb-0">
+                            <thead><tr><th>Colaborador</th><th>Sede</th><th>Cargo</th><th style="width: 130px" class="text-end">Monto a depositar</th><th>Correo</th><th>Banco</th><th>Nro. cuenta</th><th>CCI</th></tr></thead>
+                            <tbody>
+                                <tr v-for="l in lines" :key="l.employee_id" :class="{ 'is-overdue': rowError(l) }">
+                                    <td>
+                                        <div class="cell-title">{{ l.employee }}</div>
+                                        <div class="cell-sub">DNI {{ l.dni }}<span v-if="!l.verified" class="status-pill tone-amber ms-1">Cuenta sin verificar</span></div>
+                                        <div v-if="rowError(l)" class="small text-danger">{{ rowError(l) }}</div>
+                                    </td>
+                                    <td class="small">{{ l.branch || '—' }}<div class="cell-sub">{{ l.city }}</div></td>
+                                    <td class="small">{{ l.position || '—' }}</td>
+                                    <td><input v-model="l.amount" type="number" min="0" step="0.01" class="form-control form-control-sm text-end" placeholder="0.00" :aria-label="`Monto de ${l.employee}`" /></td>
+                                    <td class="small">{{ l.email || '—' }}</td>
+                                    <td><input v-model.trim="l.bank_name" class="form-control form-control-sm" maxlength="100" :placeholder="l.bank || 'Banco'" :aria-label="`Banco de ${l.employee}`" /></td>
+                                    <td><input v-model.trim="l.bank_account_number" class="form-control form-control-sm font-monospace" inputmode="numeric" maxlength="30" :placeholder="l.account || 'Cuenta'" :aria-label="`Cuenta de ${l.employee}`" /></td>
+                                    <td><input v-model.trim="l.interbank_code" class="form-control form-control-sm font-monospace" inputmode="numeric" maxlength="30" :placeholder="l.cci || 'CCI'" :aria-label="`CCI de ${l.employee}`" /></td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </section>
                 <section class="surface">
+                    <div class="surface-toolbar">
+                        <span class="small fw-semibold">Pagos generados del periodo</span>
+                        <button type="button" class="btn btn-sm btn-primary ms-auto" :disabled="!picked.length" @click="showSchedule = true"><i class="bi bi-calendar-check me-1"></i>Programar pago ({{ picked.length }})</button>
+                    </div>
                     <div class="table-responsive">
                         <table class="table data-table table-cards align-middle mb-0">
-                            <thead><tr><th># Operación</th><th>Colaborador</th><th>Orden Pago</th><th>F. Prog</th><th>F. Pago</th><th>Ciudad</th><th>Cargo</th><th class="text-end">Monto a depositar</th><th>Banco</th><th>CCI</th><th>Estado</th></tr></thead>
+                            <thead><tr><th style="width: 2.5rem"><input v-model="allPicked" class="form-check-input" type="checkbox" :disabled="!schedulable.length" aria-label="Marcar todos los que se pueden programar" /></th><th># Operación</th><th>Colaborador</th><th>Orden Pago</th><th>F. Prog</th><th>F. Pago</th><th>Sede</th><th>Ciudad</th><th>Cargo</th><th class="text-end">Monto a depositar</th><th>Correo</th><th>Banco</th><th>CCI</th><th>Estado</th></tr></thead>
                             <tbody>
                                 <tr v-for="p in payments" :key="p.id">
+                                    <td><input v-if="p.can_schedule" v-model="picked" class="form-check-input" type="checkbox" :value="p.installment_id" :aria-label="`Marcar a ${p.employee}`" /></td>
                                     <td data-label="# Operación" class="text-nowrap"><span class="cell-code">{{ p.code }}</span></td>
                                     <td data-label="Colaborador" class="cell-main">
                                         <div class="min-w-0">
@@ -133,12 +215,14 @@ const setPeriod = (y, m) => go(`${y}-${m}`);
                                     </td>
                                     <td data-label="F. Prog" class="text-nowrap tabular">{{ p.scheduled_for || '—' }}</td>
                                     <td data-label="F. Pago" class="text-nowrap tabular">{{ p.paid_at || '—' }}</td>
+                                    <td data-label="Sede">{{ p.branch || '—' }}</td>
                                     <td data-label="Ciudad">{{ p.city || '—' }}</td>
                                     <td data-label="Cargo">{{ p.position || '—' }}</td>
                                     <td data-label="Monto" class="text-end text-nowrap">
                                         <div class="cell-amount">{{ money(p.amount) }}</div>
                                         <div v-if="p.paid && p.status !== 'Pagado'" class="cell-sub">pagado {{ money(p.paid) }}</div>
                                     </td>
+                                    <td data-label="Correo" class="small">{{ p.email || '—' }}</td>
                                     <td data-label="Banco">{{ p.bank || '—' }}</td>
                                     <td data-label="CCI" class="text-nowrap">
                                         <span class="font-monospace small">{{ p.cci || '—' }}</span>
@@ -147,11 +231,11 @@ const setPeriod = (y, m) => go(`${y}-${m}`);
                                     <td data-label="Estado"><span class="status-pill" :class="tone[p.status] || 'tone-neutral'">{{ p.status }}</span></td>
                                 </tr>
                                 <tr v-if="!payments.length" class="row-empty">
-                                    <td colspan="11">
+                                    <td colspan="14">
                                         <div class="dash-empty">
                                             <span class="dash-empty-icon"><i class="bi bi-people"></i></span>
                                             <p class="dash-empty-title">No hay pagos de RRHH en {{ period }}</p>
-                                            <p class="dash-empty-text">Importa la planilla del periodo con el botón «Planilla».</p>
+                                            <p class="dash-empty-text">Genera los pagos desde la lista de personal o importa la planilla con el botón «Planilla».</p>
                                         </div>
                                     </td>
                                 </tr>
@@ -204,6 +288,15 @@ const setPeriod = (y, m) => go(`${y}-${m}`);
                     <button type="submit" form="pp-import-form" class="btn btn-primary" :disabled="form.processing || !form.file">
                         <span v-if="form.processing" class="spinner-border spinner-border-sm me-1"></span>Enviar a Tesorería
                     </button>
+                </template>
+            </AppModal>
+            <AppModal :show="showSchedule" title="Programar pago" :busy="scheduling.processing" @close="showSchedule = false">
+                <p class="mb-2">{{ picked.length }} colaborador(es) por <strong>{{ money(toPay) }}</strong>.</p>
+                <p class="mb-0 small text-body-secondary">Fecha de programación: <strong>hoy ({{ today.split('-').reverse().join('/') }})</strong>, el mismo día, para que la persona designada lo autorice y Tesorería haga el depósito. Al depositar, cada colaborador recibe un correo con el monto, el banco y el número de operación.</p>
+                <div v-if="scheduling.errors.ids" class="small text-danger mt-2">{{ scheduling.errors.ids }}</div>
+                <template #footer>
+                    <button type="button" class="btn btn-light border" @click="showSchedule = false">Cancelar</button>
+                    <button type="button" class="btn btn-primary" :disabled="scheduling.processing" @click="schedule">Programar para hoy</button>
                 </template>
             </AppModal>
     </AppLayout>
