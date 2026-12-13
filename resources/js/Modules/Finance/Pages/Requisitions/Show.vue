@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed } from 'vue';
+import { ref, computed, watch } from 'vue';
 import { Link, router, useForm } from '@inertiajs/vue3';
 import AppLayout from '@/Modules/Core/Layouts/AppLayout.vue';
 import DeliveryPlace from '@/Modules/Finance/Components/DeliveryPlace.vue';
@@ -75,11 +75,17 @@ function saveItems() {
 const itemName = (i) => [i?.product, i?.detail].filter(Boolean).join(' ');
 
 // ---------------------------------------------------------------- cotizaciones
-const blankQuote = () => ({ supplier_id: '', supplier_bank_account_id: '', number: '', amount: '', currency: 'PEN', quoted_at: today, expires_at: '', contact: '', phone: '', notes: '', file: null });
+// Precios por ítem en la cotización (informe Esolutionsnet 1.1): la orden los hereda sin cambiarlos
+const blankQuote = () => ({
+    supplier_id: '', supplier_bank_account_id: '', number: '', currency: 'PEN', exchange_rate: '', quoted_at: today, expires_at: '', contact: '', phone: '', notes: '', file: null,
+    prices_include_igv: true, items: r.value.items.map((i) => ({ id: i.id, unit_price: '', discount_percent: 0 })),
+});
 const quote = useForm(blankQuote());
 // Cuentas del proveedor elegido (sisgere Cbncuenta): Tesorería paga a la marcada aquí
 const quoteAccounts = computed(() => props.suppliers.find((s) => s.id === quote.supplier_id)?.bank_accounts ?? []);
 const showQuote = ref(false);
+// Al abrir, una línea de precio por cada ítem actual del requerimiento
+watch(showQuote, (open) => { if (open) { quote.items = blankQuote().items; quote.clearErrors(); } });
 function saveQuote() {
     // Sin form.reset(): Inertia toma como defaults lo último enviado con éxito
     quote.transform((d) => (d.file ? d : { ...d, file: undefined }))
@@ -116,7 +122,7 @@ function sendQr() {
     qr.post(`/requisitions/${r.value.id}/quote-requests`, { preserveScroll: true, onSuccess: () => (showQr.value = false) });
 }
 
-// ---------------------------------------------------------------- factura (sin factura no se paga)
+// ---------------------------------------------------------------- factura (se puede pagar sin ella y registrarla después)
 const invoice = useForm({ invoice_number: props.requisition.invoice?.number || '', invoice_date: today, file: null });
 // Desde Tesorería › "Sin factura · registrar" (#factura) el formulario ya viene abierto
 const showInvoice = ref(typeof window !== 'undefined' && window.location.hash === '#factura');
@@ -164,7 +170,14 @@ const showOrder = ref(false);
 function openOrder(q) {
     order.quotation_id = q.id;
     if (r.value.items.length && r.value.items.every((i) => i.kind === 'service')) order.type = 'service';
-    order.items = r.value.items.map((i) => ({ id: i.id, unit_price: i.unit_price ?? '', discount_percent: i.discount_percent || 0 }));
+    const fromQuote = q.item_prices || null;
+    order.items = r.value.items.map((i) => (fromQuote
+        ? { id: i.id, unit_price: fromQuote[i.id]?.[0] ?? '', discount_percent: fromQuote[i.id]?.[1] ?? 0 }
+        : { id: i.id, unit_price: i.unit_price ?? '', discount_percent: i.discount_percent || 0 }));
+    if (fromQuote) {
+        order.prices_include_igv = !!q.prices_include_igv;
+        order.discount_amount = '';
+    }
     order.clearErrors();
     manualSchedule.value = false;
     order.schedule = [];
@@ -177,19 +190,24 @@ const chosen = computed(() => r.value.quotations.find((q) => q.id === order.quot
 const round2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 const lineSubtotal = (qty, price, disc) => round2(Number(qty) * Number(price || 0) * (1 - Math.min(100, Math.max(0, Number(disc) || 0)) / 100));
 const priced = computed(() => order.items.some((l) => l.unit_price !== '' && l.unit_price !== null));
-const orderTotals = computed(() => {
+// Valor venta, IGV y total de unas líneas (mismo cálculo que OrderPricing::compute)
+function totalsOf(items, includesIgv) {
     const rate = Number(r.value.igv_rate) || 0.18;
-    const sum = round2(order.items.reduce((s, l) => {
+    const sum = round2(items.reduce((s, l) => {
         const item = r.value.items.find((i) => i.id === l.id);
         return s + lineSubtotal(item?.quantity, l.unit_price, l.discount_percent);
     }, 0));
-    if (order.prices_include_igv) {
+    if (includesIgv) {
         const taxable = round2(sum / (1 + rate));
         return { taxable, igv: round2(sum - taxable), total: sum, rate };
     }
     const igv = round2(sum * rate);
     return { taxable: sum, igv, total: round2(sum + igv), rate };
-});
+}
+const orderTotals = computed(() => totalsOf(order.items, order.prices_include_igv));
+const quoteTotals = computed(() => totalsOf(quote.items, quote.prices_include_igv));
+// Orden con cotización con precios: precios, IGV y descuentos vienen de ella y no se editan aquí
+const lockedPrices = computed(() => !!chosen.value?.item_prices);
 const differsFromQuote = computed(() => priced.value && chosen.value && Math.abs(orderTotals.value.total - Number(chosen.value.amount)) > 0.009);
 const itemFor = (id) => r.value.items.find((i) => i.id === id);
 
@@ -392,6 +410,7 @@ function emitOrder() {
                         <dl class="row small mb-3">
                             <dt class="col-sm-4 text-body-secondary fw-normal">Proveedor</dt><dd class="col-sm-8">{{ requisition.supplier?.name }} <span class="font-monospace text-body-secondary">{{ requisition.supplier?.ruc }}</span></dd>
                             <dt class="col-sm-4 text-body-secondary fw-normal">Monto</dt><dd class="col-sm-8 fw-semibold">{{ money(requisition.amount, requisition.currency) }}</dd>
+                            <template v-if="requisition.exchange_rate"><dt class="col-sm-4 text-body-secondary fw-normal">Tipo de cambio</dt><dd class="col-sm-8">{{ Number(requisition.exchange_rate) }} · equivale a {{ money(requisition.amount * requisition.exchange_rate, 'PEN') }}</dd></template>
                             <template v-if="requisition.detraction">
                                 <dt class="col-sm-4 text-body-secondary fw-normal">Detracción</dt>
                                 <dd class="col-sm-8">
@@ -436,7 +455,7 @@ function emitOrder() {
                                     <span class="fw-semibold">{{ requisition.invoice.number }}</span> · {{ requisition.invoice.date }}
                                     <a v-if="requisition.invoice.has_file" :href="`/requisitions/${requisition.id}/invoice/file`" target="_blank" rel="noopener" class="ms-1">PDF</a>
                                 </template>
-                                <span v-else class="text-warning-emphasis">pendiente (sin factura no se paga)</span>
+                                <span v-else class="text-warning-emphasis">pendiente (se puede pagar; regístrala para el sustento tributario)</span>
                             </span>
                             <button v-if="can.invoice" type="button" class="btn btn-sm btn-outline-primary" @click="showInvoice = !showInvoice">{{ requisition.invoice.number ? 'Corregir' : 'Registrar factura' }}</button>
                         </li>
@@ -586,16 +605,35 @@ function emitOrder() {
                             </select>
                             <div class="invalid-feedback">{{ quote.errors.supplier_bank_account_id }}</div>
                         </div>
-                        <div class="col-7">
-                            <label class="form-label small fw-semibold" for="q-amount">Monto *</label>
-                            <input id="q-amount" v-model="quote.amount" type="number" min="0" step="0.01" class="form-control form-control-sm" :class="{ 'is-invalid': quote.errors.amount }" />
-                            <div class="invalid-feedback">{{ quote.errors.amount }}</div>
-                        </div>
-                        <div class="col-5">
+                        <div class="col-6">
                             <label class="form-label small fw-semibold" for="q-currency">Moneda</label>
                             <select id="q-currency" v-model="quote.currency" class="form-select form-select-sm">
                                 <option v-for="(label, code) in options.currencies" :key="code" :value="code">{{ label }}</option>
                             </select>
+                        </div>
+                        <div v-if="quote.currency === 'USD'" class="col-6">
+                            <label class="form-label small fw-semibold" for="q-rate">Tipo de cambio *</label>
+                            <input id="q-rate" v-model="quote.exchange_rate" type="number" min="0" step="0.0001" class="form-control form-control-sm" :class="{ 'is-invalid': quote.errors.exchange_rate }" placeholder="S/ por US$ 1" />
+                            <div class="invalid-feedback">{{ quote.errors.exchange_rate }}</div>
+                        </div>
+                        <div class="col-12">
+                            <div class="d-flex justify-content-between align-items-center mb-1">
+                                <span class="form-label small fw-semibold mb-0">Precios por ítem *</span>
+                                <div class="btn-group btn-group-sm" role="group" aria-label="Los precios incluyen IGV">
+                                    <input id="q-igv-in" v-model="quote.prices_include_igv" type="radio" class="btn-check" :value="true" />
+                                    <label class="btn btn-outline-secondary" for="q-igv-in">Con IGV</label>
+                                    <input id="q-igv-out" v-model="quote.prices_include_igv" type="radio" class="btn-check" :value="false" />
+                                    <label class="btn btn-outline-secondary" for="q-igv-out">Sin IGV</label>
+                                </div>
+                            </div>
+                            <div v-for="(line, i) in quote.items" :key="line.id" class="row g-1 align-items-center mb-1">
+                                <div class="col-6 small text-truncate" :title="itemName(itemFor(line.id))">{{ itemFor(line.id)?.quantity }} × {{ itemName(itemFor(line.id)) }}</div>
+                                <div class="col-4"><input v-model="line.unit_price" type="number" min="0" step="0.01" class="form-control form-control-sm text-end" placeholder="Precio" :aria-label="`Precio unitario de ${itemName(itemFor(line.id))}`" :class="{ 'is-invalid': quote.errors[`items.${i}.unit_price`] }" /></div>
+                                <div class="col-2"><input v-model="line.discount_percent" type="number" min="0" max="100" step="0.01" class="form-control form-control-sm text-end" placeholder="% dto" :aria-label="`Descuento de ${itemName(itemFor(line.id))}`" /></div>
+                            </div>
+                            <div v-if="quote.errors.items" class="small text-danger">{{ quote.errors.items }}</div>
+                            <div class="small text-end">Valor venta {{ money(quoteTotals.taxable, quote.currency) }} · IGV {{ money(quoteTotals.igv, quote.currency) }} · <strong>Total {{ money(quoteTotals.total, quote.currency) }}</strong></div>
+                            <div class="form-text">La orden de compra o servicio toma estos precios sin cambiarlos.</div>
                         </div>
                         <div class="col-6">
                             <label class="form-label small fw-semibold" for="q-number">N.º cotización</label>
@@ -635,6 +673,7 @@ function emitOrder() {
                                 </div>
                                 <div class="text-end text-nowrap">
                                     <div class="fw-bold">{{ money(q.amount, q.currency) }}</div>
+                                    <div v-if="q.exchange_rate" class="small text-body-secondary">T. C. {{ q.exchange_rate }} · {{ money(q.amount * q.exchange_rate, 'PEN') }}</div>
                                     <div v-if="can.purchase && requisition.stage === 'quoting'" class="mt-1 d-flex gap-1 justify-content-end">
                                         <button type="button" class="btn btn-sm btn-success" title="Emitir orden con esta cotización" @click="openOrder(q)">
                                             <i class="bi bi-receipt me-1"></i>Emitir orden
@@ -710,7 +749,7 @@ function emitOrder() {
                             </select>
                             <div class="invalid-feedback">{{ order.errors.cash_flow_concept }}</div>
                         </div>
-                        <div class="col-sm-4">
+                        <div v-if="!lockedPrices" class="col-sm-4">
                             <label class="form-label small fw-semibold" for="o-discount">Descuento (monto)</label>
                             <input id="o-discount" v-model="order.discount_amount" type="number" min="0" step="0.01" class="form-control" :class="{ 'is-invalid': order.errors.discount_amount }" placeholder="0.00" />
                             <div class="invalid-feedback">{{ order.errors.discount_amount }}</div>
@@ -741,8 +780,9 @@ function emitOrder() {
                         <!-- Precios por ítem e IGV (sisgere FrmReq: Igv / S/Igv). Opcional: vacío = total de la cotización -->
                         <div class="col-12">
                             <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
-                                <span class="small fw-semibold">Precios por ítem <span class="text-body-secondary fw-normal">(opcional)</span></span>
-                                <div class="btn-group btn-group-sm" role="group" aria-label="IGV de los precios">
+                                <span class="small fw-semibold">Precios por ítem <span class="text-body-secondary fw-normal">{{ lockedPrices ? '(de la cotización, no se cambian aquí)' : '(opcional)' }}</span></span>
+                                <div v-if="lockedPrices" class="small">{{ order.prices_include_igv ? 'Precios con IGV' : 'Precios sin IGV' }}</div>
+                                <div v-else class="btn-group btn-group-sm" role="group" aria-label="IGV de los precios">
                                     <input id="o-igv-in" v-model="order.prices_include_igv" type="radio" class="btn-check" :value="true" />
                                     <label class="btn btn-outline-primary" for="o-igv-in">Precios con IGV</label>
                                     <input id="o-igv-out" v-model="order.prices_include_igv" type="radio" class="btn-check" :value="false" />
@@ -758,8 +798,8 @@ function emitOrder() {
                                         <tr v-for="(line, i) in order.items" :key="line.id">
                                             <td class="small">{{ itemName(itemFor(line.id)) }} <span class="text-body-secondary">{{ itemFor(line.id)?.unit }}</span></td>
                                             <td class="text-end small">{{ itemFor(line.id)?.quantity }}</td>
-                                            <td><input v-model="line.unit_price" type="number" min="0" step="0.01" class="form-control form-control-sm text-end" :aria-label="`Precio unitario de ${itemName(itemFor(line.id))}`" :class="{ 'is-invalid': order.errors[`items.${i}.unit_price`] }" /></td>
-                                            <td><input v-model="line.discount_percent" type="number" min="0" max="100" step="0.01" class="form-control form-control-sm text-end" :aria-label="`Descuento de ${itemName(itemFor(line.id))}`" :class="{ 'is-invalid': order.errors[`items.${i}.discount_percent`] }" /></td>
+                                            <td><input v-model="line.unit_price" type="number" min="0" step="0.01" class="form-control form-control-sm text-end" :readonly="lockedPrices" :aria-label="`Precio unitario de ${itemName(itemFor(line.id))}`" :class="{ 'is-invalid': order.errors[`items.${i}.unit_price`] }" /></td>
+                                            <td><input v-model="line.discount_percent" type="number" min="0" max="100" step="0.01" class="form-control form-control-sm text-end" :readonly="lockedPrices" :aria-label="`Descuento de ${itemName(itemFor(line.id))}`" :class="{ 'is-invalid': order.errors[`items.${i}.discount_percent`] }" /></td>
                                             <td class="text-end small font-monospace">{{ line.unit_price === '' ? '—' : money(lineSubtotal(itemFor(line.id)?.quantity, line.unit_price, line.discount_percent), chosen?.currency) }}</td>
                                         </tr>
                                     </tbody>

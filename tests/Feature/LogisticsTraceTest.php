@@ -62,7 +62,7 @@ class LogisticsTraceTest extends TestCase
         Notification::assertSentTo($requester, RequisitionReviewed::class, fn ($n, $channels) => in_array('mail', $channels, true) && $n->title() === 'Requerimiento aceptado');
 
         // Cotización: el PDF es obligatorio (no Express) y se valida con SafeUpload
-        $quote = ['supplier_id' => $supplier->id, 'amount' => 1200, 'currency' => 'PEN', 'quoted_at' => '2026-10-23'];
+        $quote = $this->pricedItems($r, 1200) + ['supplier_id' => $supplier->id, 'currency' => 'PEN', 'quoted_at' => '2026-10-23'];
         $this->actingAs($logistics)->post("/requisitions/{$r->id}/quotations", $quote)->assertSessionHasErrors('file');
         $this->actingAs($logistics)->post("/requisitions/{$r->id}/quotations", $quote + ['file' => UploadedFile::fake()->create('cot.pdf', 10, 'application/pdf')])->assertSessionHasErrors('file');
         $this->actingAs($logistics)->post("/requisitions/{$r->id}/quotations", $quote + ['file' => $this->fakePdf('cot.pdf')])->assertSessionHasNoErrors();
@@ -109,17 +109,18 @@ class LogisticsTraceTest extends TestCase
         app(TenantContext::class)->clear();
         $this->actingAs($treasurer)->get("/treasury/installments/{$p->id}/op.pdf")->assertOk();
 
-        // Sin factura no se paga; con factura (PDF) sí, y el voucher es obligatorio
+        // Se paga sin factura (urgencias, informe Esolutionsnet 1.2); el voucher sigue siendo obligatorio
         $pay = ['paid_at' => now()->toDateString(), 'amount' => 1200, 'company_bank_account_id' => $account->id, 'operation_number' => 'OP-9', 'voucher' => $this->fakePdf('v.pdf')];
-        $this->actingAs($treasurer)->post("/treasury/installments/{$p->id}/pay", $pay)->assertStatus(422);
+        $this->actingAs($treasurer)->post("/treasury/installments/{$p->id}/pay", array_diff_key($pay, ['voucher' => 1]))->assertSessionHasErrors('voucher');
+        $this->actingAs($treasurer)->post("/treasury/installments/{$p->id}/pay", $pay)->assertSessionHasNoErrors();
+        $this->assertSame('paid', $r->fresh()->stage);
+        Notification::assertSentTo(new AnonymousNotifiable, SupplierDocument::class, fn ($n) => str_starts_with($n->subject, 'Pago cancelado') && $n->attachment !== null);
+
+        // La factura se regulariza después del pago (con su PDF)
         $this->actingAs($treasurer)->post("/requisitions/{$r->id}/invoice", ['invoice_number' => 'F001-77', 'invoice_date' => now()->toDateString()])->assertSessionHasErrors('file');
         $this->actingAs($treasurer)->post("/requisitions/{$r->id}/invoice", ['invoice_number' => 'F001-77', 'invoice_date' => now()->toDateString(), 'file' => $this->fakePdf('f.pdf')])
             ->assertSessionHasNoErrors();
         $this->actingAs($manager)->get("/requisitions/{$r->id}/invoice/file")->assertOk();
-
-        $this->actingAs($treasurer)->post("/treasury/installments/{$p->id}/pay", $pay)->assertSessionHasNoErrors();
-        $this->assertSame('paid', $r->fresh()->stage);
-        Notification::assertSentTo(new AnonymousNotifiable, SupplierDocument::class, fn ($n) => str_starts_with($n->subject, 'Pago cancelado') && $n->attachment !== null);
 
         // Traza visible en el requerimiento
         $this->actingAs($manager)->get("/requisitions/{$r->id}")->assertInertia(fn ($page) => $page

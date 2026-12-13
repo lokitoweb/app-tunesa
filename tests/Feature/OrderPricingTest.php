@@ -64,8 +64,10 @@ class OrderPricingTest extends TestCase
         ])->assertSessionHasNoErrors();
         $r = Requisition::withoutGlobalScopes()->sole();
         $this->actingAs($manager)->post("/requisitions/{$r->id}/review", ['decision' => 'approved'])->assertSessionHasNoErrors();
-        $this->actingAs($logistics)->post("/requisitions/{$r->id}/quotations", ['supplier_id' => $supplier->id, 'amount' => 1200, 'currency' => 'PEN',
-            'quoted_at' => '2026-10-23', 'file' => $this->fakePdf('cot.pdf')])->assertSessionHasNoErrors();
+        // Cotización de antes del informe Esolutionsnet 1.1 (solo el total): la orden sigue aceptando precios por ítem
+        $r->update(['stage' => 'quoting']);
+        \App\Modules\Finance\Models\Quotation::withoutGlobalScopes()->create(['tenant_id' => $acme->id, 'requisition_id' => $r->id, 'supplier_id' => $supplier->id,
+            'amount' => 1200, 'currency' => 'PEN', 'quoted_at' => '2026-10-23']);
 
         return [$r, $r->quotations()->sole(), $logistics, $manager];
     }

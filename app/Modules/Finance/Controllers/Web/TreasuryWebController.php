@@ -133,7 +133,7 @@ class TreasuryWebController extends Controller
             ->when($filters['from'], fn ($q, $d) => $q->whereDate($dateColumn, '>=', $d))
             ->when($filters['to'], fn ($q, $d) => $q->whereDate($dateColumn, '<=', $d))
             ->when(! $filters['payroll'], fn ($q) => $q->whereHas('requisition', fn ($r) => $r->whereNull('payroll_concept')))
-            ->with(['requisition:id,series,number,code,stage,cash_flow_concept,invoice_number,invoice_path,detail,supplier_id,employee_id,payroll_concept,payroll_period,is_direct_payment,currency,installments,purchase_order_number,service_order_number,has_detraction,detraction_reason,detraction_number,detraction_amount,detraction_percent,amount',
+            ->with(['requisition:id,series,number,code,stage,cash_flow_concept,invoice_number,invoice_path,detail,supplier_id,employee_id,payroll_concept,payroll_period,is_direct_payment,currency,exchange_rate,installments,purchase_order_number,service_order_number,has_detraction,detraction_reason,detraction_number,detraction_amount,detraction_percent,amount',
                 'requisition.supplier:id,name,ruc', 'requisition.supplier.bankAccounts:id,supplier_id,bank,account_number,account_type',
                 'requisition.selectedQuotation:id,requisition_id,bank,account_number',
                 'requisition.employee:id,first_name,last_name,document_number', 'requisition.employee.profile',
@@ -206,9 +206,9 @@ class TreasuryWebController extends Controller
         if ($p->requisition->isPayroll()) {
             // Se paga solo a la cuenta del legajo verificada por RRHH (el colaborador puede editarla en la app)
             abort_unless($p->requisition->payrollAccount()['verified'], 422, 'La cuenta del legajo del colaborador no está verificada por RRHH.');
-        } else {
-            abort_unless($p->requisition->invoice_path, 422, 'Registra la factura del proveedor (PDF) antes de pagar.');
         }
+        // Sin factura también se paga (urgencias, adelantos: informe Esolutionsnet 1.2); queda "Sin factura" en la
+        // cola y en la orden hasta que logística o tesorería la registren (RequisitionWebController::invoice)
         // Segregación de funciones: quien autoriza no registra el mismo pago
         abort_if($p->authorized_by_id === $request->user()->id, 403, 'Autorizaste este pago: otra persona debe registrarlo.');
         $remaining = round((float) $p->amount - (float) $p->paid_amount, 2);
@@ -340,7 +340,7 @@ class TreasuryWebController extends Controller
         }
         $this->audit->log('treasury.direct_payment', $r, ['code' => $r->code(), 'amount' => $total, 'advance' => (bool) ($data['is_advance'] ?? false)]);
 
-        return back()->with('success', "Pago directo {$r->code()} registrado: queda por programar." . ($path ? '' : ' Adjunta el PDF del documento antes de pagarlo.'));
+        return back()->with('success', "Pago directo {$r->code()} registrado: queda por programar." . ($path ? '' : ' Adjunta el PDF del documento cuando lo tengas.'));
     }
 
     /** Columnas de la carga de gastos (sisgere FRMBANCOS: fecha, medio, serie, número, proveedor, glosa, monto) */
@@ -420,6 +420,8 @@ class TreasuryWebController extends Controller
             'document_date'     => ['required', 'date', 'before_or_equal:today'],
             'file'              => ['nullable', 'file', 'mimes:pdf', 'max:5120', SafeUpload::pdf()],
             'currency'          => ['required', Rule::in(array_keys(Requisition::CURRENCIES))],
+            // Tipo de cambio referencial del día: obligatorio en dólares (informe Esolutionsnet 1.3)
+            'exchange_rate'     => ['nullable', 'required_if:currency,USD', 'numeric', 'min:0.0001', 'max:100'],
             'amount'            => ['required', 'numeric', 'min:0.01', 'max:999999999'],
             'due_date'          => ['required', 'date'],
             'payment_method'    => ['required', Rule::in(Requisition::PAYMENT_METHODS)],
@@ -431,7 +433,8 @@ class TreasuryWebController extends Controller
             'document_date.before_or_equal' => 'La fecha del documento no puede ser futura.', 'file.mimes' => 'El documento debe ser PDF.',
             'detraction_reason.required_if_accepted' => 'Elige el motivo de la detracción.', 'exists' => 'Elige un proveedor activo.',
         ], ['supplier_id' => 'el proveedor', 'detail' => 'el detalle', 'document_type' => 'el tipo de documento', 'document_number' => 'el número de documento',
-            'document_date' => 'la fecha del documento', 'amount' => 'el monto', 'due_date' => 'el vencimiento', 'detraction_reason' => 'el motivo de detracción']];
+            'document_date' => 'la fecha del documento', 'amount' => 'el monto', 'due_date' => 'el vencimiento', 'detraction_reason' => 'el motivo de detracción',
+            'exchange_rate' => 'el tipo de cambio']];
     }
 
     /**
@@ -446,8 +449,9 @@ class TreasuryWebController extends Controller
         $data = $request->validate([
             'detail'   => ['required', 'string', 'max:1000'],
             'currency' => ['required', Rule::in(array_keys(Requisition::CURRENCIES))],
+            'exchange_rate' => ['nullable', 'required_if:currency,USD', 'numeric', 'min:0.0001', 'max:100'],
             'amount'   => ['required', 'numeric', 'min:0.01', 'max:999999999'],
-        ], [], ['detail' => 'el detalle', 'amount' => 'el monto']);
+        ], [], ['detail' => 'el detalle', 'amount' => 'el monto', 'exchange_rate' => 'el tipo de cambio']);
 
         $total = round((float) $data['amount'], 2);
         $detraction = $r->detraction_reason ? \App\Modules\Finance\Services\OrderPricing::detraction($total, (int) $r->detraction_percent) : null;
@@ -461,7 +465,7 @@ class TreasuryWebController extends Controller
             $locked = PaymentInstallment::whereKey($p->id)->lockForUpdate()->first();
             abort_if((float) $locked->paid_amount > 0 || $locked->advance_applied_to_id, 422, 'El pago directo ya tiene pagos registrados: no se puede corregir.');
 
-            $r->update(['detail' => $data['detail'], 'currency' => $data['currency'], 'amount' => $total, 'amount_payable' => $payable, 'detraction_amount' => $detraction]);
+            $r->update(['detail' => $data['detail'], 'currency' => $data['currency'], 'exchange_rate' => $data['currency'] === 'USD' ? $data['exchange_rate'] : null, 'amount' => $total, 'amount_payable' => $payable, 'detraction_amount' => $detraction]);
             $p->update(['amount' => $payable] + ($changedAmount ? ['authorized_by_id' => null, 'authorized_at' => null] : []));
         });
         $this->audit->log('treasury.direct_payment_corrected', $r, ['code' => $r->code(), 'before' => $before, 'after' => $data]);
@@ -651,6 +655,7 @@ class TreasuryWebController extends Controller
             'is_advance'    => $p->is_advance,
             'requisition'   => $r ? [
                 'id' => $r->id, 'code' => $r->code(), 'detail' => $r->detail, 'order' => $r->orderNumber(), 'currency' => $r->currency,
+                'exchange_rate' => $r->exchange_rate !== null ? (float) $r->exchange_rate : null,
                 'amount' => (float) $r->amount, 'has_detraction' => $r->has_detraction, 'is_direct' => (bool) $r->is_direct_payment,
                 'cash_flow_concept' => $r->cash_flow_concept, 'is_order' => ! $r->is_direct_payment && ! $r->isPayroll() && $r->stage === 'ordered',
                 // Pago de RRHH: no lleva factura (la boleta es el sustento)

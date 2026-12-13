@@ -58,6 +58,7 @@ class DirectPayments
                 'reviewed_by' => $user->full_name, 'reviewed_by_id' => $user->id, 'reviewed_at' => now(), 'supplier_id' => $data['supplier_id'],
                 'invoice_number' => "{$data['document_type']} {$document}", 'invoice_date' => $data['document_date'], 'invoice_path' => $invoicePath,
                 'amount' => $total, 'amount_payable' => $payable, 'currency' => $data['currency'], 'installments' => 1,
+                'exchange_rate' => $data['currency'] === 'USD' ? ($data['exchange_rate'] ?? null) : null,
                 'has_detraction' => (bool) $reason, 'detraction_reason' => $reason, 'detraction_percent' => $percent, 'detraction_amount' => $detraction,
                 'payment_terms' => 'CREDITO', 'payment_method' => $data['payment_method'], 'payment_origin' => 'TRANSFERENCIA',
                 'fixed_cost_id' => $fixedCost?->id,

@@ -155,7 +155,7 @@ class RequisitionWebController extends Controller
             'requisition' => [
                 ...$r->only(['id', 'detail', 'detail_format', 'area', 'position', 'requested_by', 'email', 'plate', 'km', 'agency', 'site', 'delivery_place',
                     'classification', 'stage', 'priority', 'notes', 'reviewed_by', 'payment_terms', 'payment_method', 'payment_origin',
-                    'currency', 'amount', 'installments', 'purchase_order_number', 'service_order_number', 'is_express', 'is_direct_payment', 'amount_payable', 'discount_amount', 'delivery_mode', 'quote_payment_terms', 'quote_notes', 'cash_flow_concept']),
+                    'currency', 'exchange_rate', 'amount', 'installments', 'purchase_order_number', 'service_order_number', 'is_express', 'is_direct_payment', 'amount_payable', 'discount_amount', 'delivery_mode', 'quote_payment_terms', 'quote_notes', 'cash_flow_concept']),
                 'quote_requests' => $r->quoteRequests()->with('supplier:id,name,ruc,email')->orderBy('id')->get()->map(fn ($q) => [
                     'id' => $q->id, 'code' => $q->code, 'supplier' => $q->supplier?->name, 'has_email' => (bool) $q->supplier?->email, 'has_signed' => (bool) $q->signed_path,
                     'emailed_at' => $q->emailed_at?->timezone(tenant_timezone())->format('d/m/Y H:i'), 'supplier_id' => $q->supplier_id,
@@ -200,7 +200,8 @@ class RequisitionWebController extends Controller
                     'status' => $c->is_amortization ? 'Pago amortizado' : 'Pago cancelado', 'has_voucher' => (bool) $c->voucher_path,
                 ]),
                 'quotations'   => $r->quotations->sortByDesc('is_selected')->values()->map(fn (Quotation $q) => [
-                    ...$q->only(['id', 'number', 'amount', 'currency', 'contact', 'phone', 'notes', 'is_selected', 'bank', 'account_number']),
+                    ...$q->only(['id', 'number', 'amount', 'currency', 'contact', 'phone', 'notes', 'is_selected', 'bank', 'account_number', 'item_prices', 'prices_include_igv']),
+                    'exchange_rate' => $q->exchange_rate !== null ? (float) $q->exchange_rate : null,
                     'has_file'   => (bool) $q->file_path,
                     'supplier'   => $q->supplier?->only(['id', 'name', 'ruc']),
                     'quoted_at'  => $q->quoted_at?->format('d/m/Y'),
@@ -227,7 +228,7 @@ class RequisitionWebController extends Controller
                 'approve'  => $this->canReview($r, $user),
                 'purchase' => $user->hasPermission('purchasing.manage'),
                 'items'    => $user->hasPermission('purchasing.manage') && $this->itemsEditable($r),
-                'invoice'  => $r->stage === 'ordered' && ($user->hasPermission('purchasing.manage') || $user->hasPermission('treasury.pay')),
+                'invoice'  => in_array($r->stage, ['ordered', 'paid'], true) && ! $r->isPayroll() && ($user->hasPermission('purchasing.manage') || $user->hasPermission('treasury.pay')),
                 'receive'  => $r->stage === 'ordered' && $r->purchase_order_number && ! $r->received_at && $user->hasPermission('inventory.manage'),
             ],
             // Para detallar lo que se cotiza y elegir a qué agencia lo entregan
@@ -306,8 +307,15 @@ class RequisitionWebController extends Controller
         $data = $request->validate([
             'supplier_id' => ['required', Rule::exists('suppliers', 'id')->where('tenant_id', $r->tenant_id)->whereNull('deleted_at')],
             'number'      => ['nullable', 'string', 'max:50'],
-            'amount'      => ['required', 'numeric', 'min:0.01', 'max:999999999999'],
             'currency'    => ['required', Rule::in(array_keys(Requisition::CURRENCIES))],
+            // Tipo de cambio referencial del día: obligatorio en dólares (informe Esolutionsnet 1.3)
+            'exchange_rate' => ['nullable', 'required_if:currency,USD', 'numeric', 'min:0.0001', 'max:100'],
+            // Precios por ítem: se registran aquí y la OC/OS los hereda sin cambiarlos (informe Esolutionsnet 1.1)
+            'prices_include_igv'       => ['boolean'],
+            'items'                    => ['required', 'array', 'max:100'],
+            'items.*.id'               => ['required', 'integer', Rule::exists('requisition_items', 'id')->where('requisition_id', $r->id)],
+            'items.*.unit_price'       => ['required', 'numeric', 'min:0', 'max:999999999'],
+            'items.*.discount_percent' => ['nullable', 'numeric', 'min:0', 'max:100'],
             'quoted_at'   => ['nullable', 'date'],
             'expires_at'  => ['nullable', 'date', 'after_or_equal:quoted_at'],
             'contact'     => ['nullable', 'string', 'max:50'],
@@ -318,8 +326,17 @@ class RequisitionWebController extends Controller
             // PDF de la cotización: obligatorio salvo en el Express (sin cotización formal)
             'file'        => [$r->is_express ? 'nullable' : 'required', 'file', 'mimes:pdf', 'max:5120', SafeUpload::pdf()],
         ], self::MESSAGES + ['file.required' => 'Adjunta el PDF de la cotización.', 'file.mimes' => 'La cotización debe ser PDF.', 'file.max' => 'El PDF pesa más de 5 MB.'],
-            ['supplier_id' => 'el proveedor', 'amount' => 'el monto', 'file' => 'la cotización', 'supplier_bank_account_id' => 'la cuenta']);
+            ['supplier_id' => 'el proveedor', 'file' => 'la cotización', 'supplier_bank_account_id' => 'la cuenta', 'exchange_rate' => 'el tipo de cambio',
+                'items' => 'los precios', 'items.*.unit_price' => 'el precio unitario']);
         unset($data['file']);
+        // El total de la cotización sale de sus precios (con su IGV): es el que hereda la orden
+        $pricing = $this->pricing($r, $data) ?? throw ValidationException::withMessages(['items' => 'Ingresa el precio de cada ítem.']);
+        $data = array_merge(collect($data)->except('items')->all(), [
+            'amount'             => $pricing['total'],
+            'item_prices'        => collect($pricing['items'])->map(fn ($l) => [$l[0], $l[1]])->all(),
+            'prices_include_igv' => $pricing['includes_igv'],
+            'exchange_rate'      => $data['currency'] === 'USD' ? $data['exchange_rate'] : null,
+        ]);
         $account = isset($data['supplier_bank_account_id']) ? SupplierBankAccount::find($data['supplier_bank_account_id']) : null;
         unset($data['supplier_bank_account_id']);
         $data += ['bank' => $account?->bank, 'account_number' => $account?->account_number];
@@ -351,12 +368,13 @@ class RequisitionWebController extends Controller
         return PrivateFile::response(self::DISK, $q->file_path);
     }
 
-    /** Factura del proveedor (número, fecha y PDF): sin factura no se paga */
+    /** Factura del proveedor (número, fecha y PDF): se puede registrar antes o después del pago */
     public function invoice(Request $request, int $id): RedirectResponse
     {
         abort_unless($request->user()->hasPermission('purchasing.manage') || $request->user()->hasPermission('treasury.pay'), 403);
         $r = Requisition::findOrFail($id);
-        abort_unless($r->stage === 'ordered', 422, 'La factura se registra sobre una orden emitida y no pagada.');
+        // También después de pagar: los pagos urgentes se regularizan con la factura (informe Esolutionsnet 1.2)
+        abort_unless(in_array($r->stage, ['ordered', 'paid'], true) && ! $r->isPayroll(), 422, 'La factura se registra sobre una orden emitida.');
         $data = $request->validate([
             'invoice_number' => ['required', 'string', 'max:50'],
             'invoice_date'   => ['required', 'date', 'before_or_equal:today'],
@@ -374,7 +392,7 @@ class RequisitionWebController extends Controller
         $r->update($update);
         $this->audit->log('requisition.invoiced', $r, ['code' => $r->code(), 'invoice' => $data['invoice_number']]);
 
-        return back()->with('success', 'Factura registrada: ya se puede pagar.');
+        return back()->with('success', 'Factura registrada.');
     }
 
     public function invoiceFile(Request $request, int $id)
@@ -475,9 +493,17 @@ class RequisitionWebController extends Controller
         if ($data['type'] === 'purchase' && $r->items->isNotEmpty() && $r->items->every(fn ($i) => $i->kind === 'service')) {
             throw ValidationException::withMessages(['type' => 'Solo hay servicios: emite una orden de servicio (OS).']);
         }
-        $pricing = $this->pricing($r, $data);
-        // Con precios por ítem, el total de la orden sale de ellos (con su IGV); sin precios, de la cotización
         $quotation = $r->quotations()->findOrFail($data['quotation_id']);
+        // Cotización con precios (informe Esolutionsnet 1.1): la orden los hereda tal cual, sin cambiarlos
+        if ($quotation->item_prices) {
+            if ((float) ($data['discount_amount'] ?? 0) > 0) {
+                throw ValidationException::withMessages(['discount_amount' => 'Los precios y descuentos vienen de la cotización: corrígelos ahí.']);
+            }
+            $data['items'] = collect($quotation->item_prices)->map(fn ($l, $id) => ['id' => (int) $id, 'unit_price' => $l[0], 'discount_percent' => $l[1]])->values()->all();
+            $data['prices_include_igv'] = (bool) $quotation->prices_include_igv;
+        }
+        $pricing = $this->pricing($r, $data);
+        // Con precios por ítem, el total de la orden sale de ellos (con su IGV); sin precios (cotizaciones de antes), de la cotización
         $total = $pricing ? $pricing['total'] : (float) $quotation->amount;
         // Descuento de la orden: antes de la detracción, como en el ERP de escritorio
         $orderDiscount = round((float) ($data['discount_amount'] ?? 0), 2);
@@ -540,7 +566,7 @@ class RequisitionWebController extends Controller
                 // Cubierta del todo por anticipos: no quedan cuotas y la orden queda pagada
                 'stage' => $schedule ? 'ordered' : 'paid', $column => $number, 'ordered_at' => now(),
                 'supplier_id' => $quotation->supplier_id, 'amount' => $total, 'discount_amount' => $orderDiscount > 0 ? $orderDiscount : null, 'amount_payable' => $payable, 'advance_amount' => $advance > 0 ? $advance : null,
-                'currency' => $quotation->currency, 'installments' => count($schedule),
+                'currency' => $quotation->currency, 'exchange_rate' => $quotation->exchange_rate, 'installments' => count($schedule),
                 'cash_flow_concept' => $data['cash_flow_concept'] ?? $r->cash_flow_concept,
                 'has_detraction' => $hasDetraction, 'detraction_reason' => $reason, 'detraction_percent' => $percent, 'detraction_amount' => $detraction,
                 'prices_include_igv' => $pricing['includes_igv'] ?? null, 'igv_rate' => $pricing['rate'] ?? null,

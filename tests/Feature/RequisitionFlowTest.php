@@ -119,7 +119,7 @@ class RequisitionFlowTest extends TestCase
         $supplier->bankAccounts()->create(['tenant_id' => $acme->id, 'bank' => 'BBVA', 'account_number' => '0011-222']);
         $other = Supplier::withoutGlobalScopes()->create(['tenant_id' => $acme->id, 'name' => 'Otro', 'ruc' => '20222222222']);
         $foreign = $other->bankAccounts()->create(['tenant_id' => $acme->id, 'bank' => 'IBK', 'account_number' => '200-333']);
-        $quote = ['supplier_id' => $supplier->id, 'amount' => 1000, 'currency' => 'PEN', 'quoted_at' => '2026-10-23'];
+        $quote = $this->pricedItems($r, 1000) + ['supplier_id' => $supplier->id, 'currency' => 'PEN', 'quoted_at' => '2026-10-23'];
         $this->actingAs($logistics)->post("/requisitions/{$r->id}/quotations", $quote + ['supplier_bank_account_id' => $foreign->id, 'file' => $this->fakePdf('cot.pdf')])
             ->assertSessionHasErrors('supplier_bank_account_id');
         $this->actingAs($logistics)->post("/requisitions/{$r->id}/quotations", $quote + ['supplier_bank_account_id' => $bcp->id, 'file' => $this->fakePdf('cot.pdf')])
@@ -247,11 +247,12 @@ class RequisitionFlowTest extends TestCase
         $this->assertSame('approved', $r->fresh()->stage);
 
         // Un solo proveedor, en soles y bajo el tope; sin cuadro comparativo
-        $quote = fn (array $o = []) => $this->actingAs($logistics)->post("/requisitions/{$r->id}/quotations", $o + [
-            'supplier_id' => $supplier->id, 'amount' => 480, 'currency' => 'PEN', 'quoted_at' => '2026-10-23',
+        $quote = fn (float $total = 480, array $o = []) => $this->actingAs($logistics)->post("/requisitions/{$r->id}/quotations", $o + $this->pricedItems($r, $total) + [
+            'supplier_id' => $supplier->id, 'currency' => 'PEN', 'quoted_at' => '2026-10-23',
         ]);
-        $quote(['amount' => 650])->assertSessionHasErrors('amount');
-        $quote(['currency' => 'USD'])->assertSessionHasErrors('amount');
+        $quote(650)->assertSessionHasErrors('amount');
+        $quote(480, ['currency' => 'USD'])->assertSessionHasErrors('exchange_rate'); // en dólares pide el tipo de cambio
+        $quote(480, ['currency' => 'USD', 'exchange_rate' => 3.75])->assertSessionHasErrors('amount');
         $quote()->assertSessionHasNoErrors();
         $quote()->assertStatus(422);
 

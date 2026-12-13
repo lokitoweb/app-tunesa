@@ -63,7 +63,7 @@ class DirectPaymentAdvanceTest extends TestCase
             'classification' => 'REPUESTOS', 'priority' => 'ALTO', 'items' => [['product' => 'Reparación', 'unit' => 'UNIDAD (SERVICIOS)', 'quantity' => 1]]]);
         $r = Requisition::withoutGlobalScopes()->where('is_direct_payment', false)->sole();
         $this->actingAs($boss)->post("/requisitions/{$r->id}/review", ['decision' => 'approved']);
-        $this->actingAs($logistics)->post("/requisitions/{$r->id}/quotations", ['supplier_id' => $supplier->id, 'amount' => 1200, 'currency' => 'PEN',
+        $this->actingAs($logistics)->post("/requisitions/{$r->id}/quotations", $this->pricedItems($r, 1200) + ['supplier_id' => $supplier->id, 'currency' => 'PEN',
             'quoted_at' => now()->toDateString(), 'file' => $this->fakePdf('c.pdf')])->assertSessionHasNoErrors();
         $q = $r->quotations()->sole();
         $this->get("/requisitions/{$r->id}")->assertInertia(fn ($p) => $p->where("requisition.advances.{$supplier->id}.0.amount", 500));

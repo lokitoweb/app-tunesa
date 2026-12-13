@@ -155,7 +155,7 @@ class QuoteRequestTest extends TestCase
         app(TenantContext::class)->clear();
 
         // Con una cotización registrada los productos quedan fijos; al almacén solo entran los productos
-        $this->actingAs($logistics)->post("/requisitions/{$r->id}/quotations", ['supplier_id' => $a->id, 'amount' => 900, 'currency' => 'PEN', 'file' => $this->fakePdf('c.pdf')])->assertSessionHasNoErrors();
+        $this->actingAs($logistics)->post("/requisitions/{$r->id}/quotations", $this->pricedItems($r, 900) + ['supplier_id' => $a->id, 'currency' => 'PEN', 'file' => $this->fakePdf('c.pdf')])->assertSessionHasNoErrors();
         $this->put("/requisitions/{$r->id}/items", $items)->assertStatus(422);
         $order = ['quotation_id' => $r->quotations()->sole()->id, 'type' => 'purchase', 'payment_terms' => 'CREDITO', 'payment_method' => 'TRANSFERENCIA', 'payment_origin' => 'TRANSFERENCIA',
             'priority' => 'ALTO', 'installments' => 1, 'first_due_date' => now()->toDateString(), 'interval_days' => 30];

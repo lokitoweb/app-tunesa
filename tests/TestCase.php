@@ -50,6 +50,19 @@ abstract class TestCase extends BaseTestCase
     }
 
     /**
+     * Precios de una cotización que suman $total con IGV incluido: todo en el primer ítem, el resto en 0
+     * (la cotización exige precio por ítem desde el informe Esolutionsnet 1.1).
+     */
+    protected function pricedItems(\App\Modules\Finance\Models\Requisition $r, float $total): array
+    {
+        $items = $r->items()->orderBy('id')->get();
+
+        return ['prices_include_igv' => true, 'items' => $items->values()->map(fn ($i, $n) => [
+            'id' => $i->id, 'unit_price' => $n === 0 ? round($total / (float) $i->quantity, 4) : 0, 'discount_percent' => 0,
+        ])->all()];
+    }
+
+    /**
      * Par RSA de prueba (cuentas de servicio FCM). Pasa su propio openssl.cnf:
      * PHP en Windows (XAMPP) busca uno que no existe y la generación falla.
      *

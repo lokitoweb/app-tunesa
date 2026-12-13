@@ -88,7 +88,7 @@ const importForm = useForm({ currency: 'PEN', file: null });
 function sendImport() {
     importForm.post('/treasury/direct/import', { preserveScroll: true, forceFormData: true, onSuccess: () => { showImport.value = false; importForm.reset('file'); } });
 }
-const blankDirect = () => ({ supplier_id: '', detail: '', document_type: 'FACT', document_number: '', document_date: props.today, file: null, currency: 'PEN',
+const blankDirect = () => ({ supplier_id: '', detail: '', document_type: 'FACT', document_number: '', document_date: props.today, file: null, currency: 'PEN', exchange_rate: '',
     amount: '', due_date: props.today, payment_method: 'TRANSFERENCIA', has_detraction: false, detraction_reason: '', is_advance: false, cash_flow_concept: '' });
 const directForm = useForm(blankDirect());
 function openDirect() {
@@ -117,10 +117,10 @@ function submitCorrect() {
         .post(`/treasury/payments/${correctTarget.value.pay.id}/correct`, { preserveScroll: true, forceFormData: true, onSuccess: () => (correctTarget.value = null) });
 }
 const editDirect = ref(null);
-const editDirectForm = useForm({ detail: '', currency: 'PEN', amount: '' });
+const editDirectForm = useForm({ detail: '', currency: 'PEN', exchange_rate: '', amount: '' });
 function openEditDirect(p) {
     editDirect.value = p;
-    Object.assign(editDirectForm, { detail: p.requisition.detail, currency: p.requisition.currency, amount: p.requisition.amount });
+    Object.assign(editDirectForm, { detail: p.requisition.detail, currency: p.requisition.currency, exchange_rate: p.requisition.exchange_rate ?? '', amount: p.requisition.amount });
     editDirectForm.clearErrors();
 }
 // Concepto del flujo de efectivo (sisgere flujo_requerimiento) y corrección de monto de una OC/OS sin pagos
@@ -346,7 +346,7 @@ const isOverdue = (p) => p.status === 'pending' && p.due_iso < props.today;
                                         <span v-if="p.authorized" class="status-pill tone-emerald"><i class="bi bi-check2-circle"></i>Autorizada</span>
                                         <span v-if="p.paid_amount > 0 && p.status === 'pending'" class="status-pill tone-blue"><i class="bi bi-arrow-repeat"></i>Saldo por amortizar</span>
                                     </div>
-                                    <Link v-if="!p.requisition?.has_invoice && p.status === 'pending'" :href="`/requisitions/${p.requisition?.id}#factura`" class="cell-link-warn" title="Registra la factura o el documento (PDF) en la orden: sin él no se paga"><i class="bi bi-receipt-cutoff me-1"></i>Sin factura · registrar</Link>
+                                    <Link v-if="!p.requisition?.has_invoice" :href="`/requisitions/${p.requisition?.id}#factura`" class="cell-link-warn" title="Se puede pagar sin factura (urgencias); regístrala después en la orden"><i class="bi bi-receipt-cutoff me-1"></i>Sin factura · registrar</Link>
                                 </td>
                                 <td data-label="Monto" class="text-end text-nowrap">
                                     <div class="cell-amount">{{ money(p.status === 'paid' ? p.amount : p.balance, p.requisition?.currency) }}</div>
@@ -359,7 +359,7 @@ const isOverdue = (p) => p.status === 'pending' && p.due_iso < props.today;
                                             <button type="button" class="btn btn-sm btn-light border" @click="schedule(p)">{{ p.scheduled_for ? 'Reprogramar' : 'Programar' }}</button>
                                         </template>
                                         <button v-if="p.status === 'pending' && p.scheduled_for && !p.authorized && can.authorize" type="button" class="btn btn-sm btn-success" @click="authorize(p)">Autorizar</button>
-                                        <button v-if="p.status === 'pending' && p.authorized && can.pay" type="button" class="btn btn-sm btn-success" :disabled="!p.requisition?.has_invoice" :title="p.requisition?.has_invoice ? '' : 'Registra la factura en el requerimiento'" @click="openPay(p)"><i class="bi bi-cash-coin me-1"></i>Pagar</button>
+                                        <button v-if="p.status === 'pending' && p.authorized && can.pay" type="button" class="btn btn-sm btn-success" :title="p.requisition?.has_invoice ? '' : 'Se puede pagar; la factura se registra después'" @click="openPay(p)"><i class="bi bi-cash-coin me-1"></i>Pagar</button>
                                         <button v-if="p.payments.length" type="button" class="btn btn-sm btn-light border" :aria-expanded="expanded === p.id" :title="expanded === p.id ? 'Ocultar pagos' : 'Ver pagos'" @click="expanded = expanded === p.id ? null : p.id">
                                             <i class="bi" :class="expanded === p.id ? 'bi-chevron-up' : 'bi-receipt'"></i> {{ p.payments.length }}
                                         </button>
@@ -627,6 +627,11 @@ const isOverdue = (p) => p.status === 'pending' && p.due_iso < props.today;
                             <input id="ed-amount" v-model="editDirectForm.amount" type="number" min="0.01" step="0.01" class="form-control" :class="{ 'is-invalid': editDirectForm.errors.amount }" />
                             <div class="invalid-feedback">{{ editDirectForm.errors.amount }}</div>
                         </div>
+                        <div v-if="editDirectForm.currency === 'USD'" class="col-sm-4">
+                            <label class="form-label small fw-semibold" for="ed-rate">Tipo de cambio *</label>
+                            <input id="ed-rate" v-model="editDirectForm.exchange_rate" type="number" min="0" step="0.0001" class="form-control" placeholder="S/ por US$ 1" :class="{ 'is-invalid': editDirectForm.errors.exchange_rate }" />
+                            <div class="invalid-feedback">{{ editDirectForm.errors.exchange_rate }}</div>
+                        </div>
                         <div class="col-12 small text-body-secondary">Si cambia el monto o la moneda, el pago vuelve a necesitar autorización.</div>
                     </div>
                     <div class="modal-footer">
@@ -691,6 +696,11 @@ const isOverdue = (p) => p.status === 'pending' && p.due_iso < props.today;
                             <label class="form-label small fw-semibold" for="dp-amount">Monto total *</label>
                             <input id="dp-amount" v-model="directForm.amount" type="number" min="0.01" step="0.01" class="form-control" :class="{ 'is-invalid': directForm.errors.amount }" />
                             <div class="invalid-feedback">{{ directForm.errors.amount }}</div>
+                        </div>
+                        <div v-if="directForm.currency === 'USD'" class="col-sm-4">
+                            <label class="form-label small fw-semibold" for="dp-rate">Tipo de cambio *</label>
+                            <input id="dp-rate" v-model="directForm.exchange_rate" type="number" min="0" step="0.0001" class="form-control" placeholder="S/ por US$ 1" :class="{ 'is-invalid': directForm.errors.exchange_rate }" />
+                            <div class="invalid-feedback">{{ directForm.errors.exchange_rate }}</div>
                         </div>
                         <div class="col-sm-4">
                             <label class="form-label small fw-semibold" for="dp-due">Vence *</label>
