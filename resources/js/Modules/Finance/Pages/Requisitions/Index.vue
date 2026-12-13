@@ -14,7 +14,12 @@ const props = defineProps({
     can_create: { type: Boolean, default: false },
     company_code: { type: String, default: null },
     can_edit_code: { type: Boolean, default: false },
+    agencies: { type: Array, default: () => [] },
+    can_vouchers: { type: Boolean, default: false },
 });
+
+// Estado de pago (informe Esolutionsnet 5.2): verde cancelado, ámbar pago parcial, gris pendiente
+const PAY = { cancelado: ['Cancelado', 'tone-emerald', 'check-circle-fill'], parcial: ['P. Parcial', 'tone-amber', 'exclamation-triangle-fill'], pendiente: ['Pendiente', 'tone-neutral', 'clock'] };
 
 // Abreviatura [EMPRESA] de los correlativos RQ/OC (los ya emitidos no cambian)
 const codeForm = useForm({ code: props.company_code || '' });
@@ -36,7 +41,8 @@ const to = ref(props.filters.to || '');
 
 let timer = null;
 function go(params) {
-    router.get('/requisitions', { search: search.value || undefined, stage: props.filters.stage || undefined, from: from.value || undefined, to: to.value || undefined, ...params }, { preserveState: true, replace: true });
+    router.get('/requisitions', { search: search.value || undefined, stage: props.filters.stage || undefined, from: from.value || undefined, to: to.value || undefined,
+        payment: props.filters.payment || undefined, kind: props.filters.kind || undefined, agency: props.filters.agency || undefined, ...params }, { preserveState: true, replace: true });
 }
 function onSearch() {
     clearTimeout(timer);
@@ -50,7 +56,7 @@ function create() {
 // Color de cada etapa con los tonos del sistema (Requisition::STAGES trae el color de Bootstrap)
 const TONES = { warning: 'amber', info: 'blue', primary: 'brand', success: 'emerald', dark: 'neutral', danger: 'rose', secondary: 'neutral' };
 const tone = (stage) => `tone-${TONES[props.stages[stage]?.[1]] || 'neutral'}`;
-const filtered = () => props.filters.search || props.filters.stage || props.filters.from || props.filters.to;
+const filtered = () => props.filters.search || props.filters.stage || props.filters.from || props.filters.to || props.filters.payment || props.filters.kind || props.filters.agency;
 </script>
 
 <template>
@@ -98,39 +104,64 @@ const filtered = () => props.filters.search || props.filters.stage || props.filt
             <div class="filter-row">
                 <div class="search-field">
                     <i class="bi bi-search" aria-hidden="true"></i>
-                    <input v-model="search" type="search" class="form-control" placeholder="Buscar por N.º, detalle, cargo, solicitante u orden" aria-label="Buscar requerimiento" @input="onSearch" />
+                    <input v-model="search" type="search" class="form-control" placeholder="Buscar por N.º, glosa, solicitante, proveedor, RUC u orden" aria-label="Buscar requerimiento" @input="onSearch" />
                 </div>
                 <div class="range-field" role="group" aria-label="Fecha del requerimiento">
                     <input v-model="from" type="date" class="form-control" aria-label="Desde" title="Desde" @change="go({})" />
                     <span class="range-sep" aria-hidden="true">–</span>
                     <input v-model="to" type="date" class="form-control" aria-label="Hasta" title="Hasta" :min="from || undefined" @change="go({})" />
                 </div>
+                <select class="form-select w-auto" :value="filters.payment || ''" aria-label="Estado de pago" @change="go({ payment: $event.target.value || undefined })">
+                    <option value="">Estado de pago</option>
+                    <option value="pendiente">Pendiente</option>
+                    <option value="parcial">Pago parcial</option>
+                    <option value="cancelado">Cancelado</option>
+                </select>
+                <select class="form-select w-auto" :value="filters.kind || ''" aria-label="Tipo" @change="go({ kind: $event.target.value || undefined })">
+                    <option value="">Todos los tipos</option>
+                    <option value="normal">Logística (con cotización)</option>
+                    <option value="express">Express</option>
+                    <option value="direct">Pago directo (PG)</option>
+                </select>
+                <select v-if="agencies.length" class="form-select w-auto" :value="filters.agency || ''" aria-label="Agencia" @change="go({ agency: $event.target.value || undefined })">
+                    <option value="">Todas las agencias</option>
+                    <option v-for="a in agencies" :key="a" :value="a">{{ a }}</option>
+                </select>
             </div>
 
             <div class="table-responsive">
                 <table class="table data-table table-cards align-middle mb-0">
                     <thead>
                         <tr>
+                            <th>Pago</th>
                             <th>N.º</th>
-                            <th>Detalle</th>
+                            <th>Glosa</th>
                             <th>Solicita</th>
                             <th>Proveedor / Orden</th>
                             <th class="text-end">Monto</th>
+                            <th class="text-end" title="Armadas pagadas y monto amortizado">Amortiz.</th>
+                            <th>Adjuntos</th>
                             <th>Etapa</th>
                         </tr>
                     </thead>
                     <tbody>
                         <tr v-for="r in requisitions.data" :key="r.id" class="is-clickable" @click="router.get(`/requisitions/${r.id}`)">
+                            <td data-label="Pago">
+                                <span v-if="r.payment_status" class="status-pill" :class="PAY[r.payment_status][1]"><i :class="`bi bi-${PAY[r.payment_status][2]}`"></i>{{ PAY[r.payment_status][0] }}</span>
+                                <span v-else class="cell-sub">—</span>
+                            </td>
                             <td data-label="N.º" class="text-nowrap">
                                 <div class="d-flex align-items-center gap-1">
                                     <Link :href="`/requisitions/${r.id}`" class="cell-code" @click.stop>{{ r.code }}</Link>
                                     <span v-if="r.is_express" class="status-pill tone-amber" title="Express"><i class="bi bi-lightning-charge-fill"></i>Express</span>
+                                    <span v-if="r.is_direct" class="status-pill tone-blue" title="Pago directo de Tesorería">PG</span>
                                 </div>
                                 <div class="cell-sub tabular">{{ r.requested_at }}</div>
                             </td>
                             <td data-label="Detalle" class="cell-main">
                                 <div class="min-w-0">
-                                    <div class="cell-title fw-medium text-truncate">{{ r.detail }}</div>
+                                    <!-- Glosa completa al pasar el cursor (ADJ3), sin abrir el requerimiento -->
+                                    <div class="cell-title fw-medium glosa-clamp" :title="r.detail">{{ r.detail }}</div>
                                     <div class="cell-sub">{{ r.classification }} · {{ r.items_count }} ítem(s)</div>
                                 </div>
                             </td>
@@ -143,14 +174,29 @@ const filtered = () => props.filters.search || props.filters.stage || props.filt
                                 <div class="cell-sub font-monospace">{{ r.order_number }}</div>
                             </td>
                             <td data-label="Monto" class="text-end text-nowrap"><span class="cell-amount">{{ r.amount ? money(r.amount, r.currency) : '—' }}</span></td>
+                            <td data-label="Amortiz." class="text-end text-nowrap">
+                                <span v-if="r.payments_count" class="tabular" :title="`${r.payments_count} armada(s) pagada(s)`">({{ r.payments_count }}) {{ money(r.paid_amount, r.currency) }}</span>
+                                <span v-else class="cell-sub">—</span>
+                            </td>
+                            <td data-label="Adjuntos" class="text-nowrap" @click.stop>
+                                <div class="d-flex flex-wrap gap-1">
+                                    <a v-if="r.quotation_id" :href="`/requisitions/${r.id}/quotations/${r.quotation_id}/file`" target="_blank" rel="noopener" class="status-pill tone-brand text-decoration-none" title="Ver cotización"><i class="bi bi-file-earmark-text"></i>Cot</a>
+                                    <a v-if="r.has_invoice" :href="`/requisitions/${r.id}/invoice/file`" target="_blank" rel="noopener" class="status-pill tone-blue text-decoration-none" title="Ver factura"><i class="bi bi-receipt"></i>Fact</a>
+                                    <template v-if="can_vouchers">
+                                        <a v-for="(v, i) in r.vouchers" :key="v" :href="`/treasury/payments/${v}/voucher`" target="_blank" rel="noopener" class="status-pill tone-emerald text-decoration-none" :title="`Ver voucher del pago ${i + 1}`"><i class="bi bi-cash-coin"></i>Pago {{ i + 1 }}</a>
+                                    </template>
+                                    <span v-else-if="r.vouchers.length" class="status-pill tone-emerald" :title="`${r.vouchers.length} voucher(s)`"><i class="bi bi-cash-coin"></i>{{ r.vouchers.length }}</span>
+                                    <span v-if="!r.quotation_id && !r.has_invoice && !r.vouchers.length" class="cell-sub">—</span>
+                                </div>
+                            </td>
                             <td data-label="Etapa"><span class="status-pill" :class="tone(r.stage)">{{ stages[r.stage]?.[0] }}</span></td>
                         </tr>
                         <tr v-if="!requisitions.data.length" class="row-empty">
-                            <td colspan="6">
+                            <td colspan="9">
                                 <div class="dash-empty">
                                     <span class="dash-empty-icon"><i class="bi bi-cart3"></i></span>
                                     <p class="dash-empty-title">{{ filtered() ? 'Ningún requerimiento coincide con el filtro' : 'Aún no hay requerimientos' }}</p>
-                                    <p class="dash-empty-text">{{ filtered() ? 'Prueba con otra etapa, otra búsqueda o sin fechas.' : 'Registra el primero con «Nuevo requerimiento».' }}</p>
+                                    <p class="dash-empty-text">{{ filtered() ? 'Prueba con otra etapa, otro filtro o sin fechas.' : 'Registra el primero con «Nuevo requerimiento».' }}</p>
                                 </div>
                             </td>
                         </tr>
@@ -164,3 +210,8 @@ const filtered = () => props.filters.search || props.filters.stage || props.filt
         </section>
     </AppLayout>
 </template>
+
+<style scoped>
+/* Glosa en dos líneas; completa al pasar el cursor */
+.glosa-clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: normal; max-width: 28rem; }
+</style>

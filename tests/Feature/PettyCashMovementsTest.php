@@ -20,13 +20,15 @@ class PettyCashMovementsTest extends TestCase
 
     public function test_movements_concepts_support_and_balance_per_agency(): void
     {
+        \Illuminate\Support\Facades\Notification::fake();
         $this->seedRoles();
         $acme = $this->makeTenant('acme');
         $accountant = $this->makeUser($acme, 'accountant');
         $boss = $this->makeUser($acme, 'manager', ['first_name' => 'Rocío', 'last_name' => 'Negreiros']);
         $driver = $this->makeUser($acme, 'employee', ['first_name' => 'Luis', 'last_name' => 'Ramos', 'document_number' => '44556677']);
         Signatory::withoutGlobalScopes()->create(['tenant_id' => $acme->id, 'user_id' => $boss->id, 'position' => 'Gerente', 'can_authorize' => true]);
-        $north = $this->makeBranch($acme, ['name' => 'Agencia Norte']);
+        $keeper = $this->makeUser($acme, 'supervisor');
+        $north = $this->makeBranch($acme, ['name' => 'Agencia Norte', 'supervisor_id' => $keeper->id]);
         $south = $this->makeBranch($acme, ['name' => 'Agencia Sur']);
         $base = ['date' => now()->toDateString(), 'branch_id' => $north->id, 'cash_box' => 'CAJA EFECTIVO', 'payment_method' => 'EFECTIVO', 'currency' => 'PEN'];
 
@@ -50,6 +52,11 @@ class PettyCashMovementsTest extends TestCase
         // En dólares en la Sur
         $this->post('/petty-cash', array_merge($base, ['branch_id' => $south->id, 'currency' => 'USD']) + ['movement' => 'INGRESO', 'expense_type' => 'INGRESO POR VENTAS',
             'category' => 'reposicion', 'document_type' => 'SIN COMPROBANTE', 'description' => 'Apertura', 'amount' => 100])->assertSessionHasNoErrors();
+
+        // Aviso al supervisor de la agencia (informe Esolutionsnet 6); no a quien registró
+        \Illuminate\Support\Facades\Notification::assertSentTo($keeper, \App\Modules\Finance\Notifications\PettyCashRegistered::class,
+            fn ($n) => $n->title() === 'Egreso de caja chica' && str_contains($n->body(), 'Agencia Norte') && str_contains($n->body(), 'autoriza Rocío Negreiros'));
+        \Illuminate\Support\Facades\Notification::assertNotSentTo($accountant, \App\Modules\Finance\Notifications\PettyCashRegistered::class);
 
         $mobility = PettyCashExpense::withoutGlobalScopes()->where('description', 'Movilidad')->sole();
         $this->assertSame(['Luis Ramos', '44556677', $driver->id], [$mobility->beneficiary, $mobility->ruc, $mobility->employee_id]);

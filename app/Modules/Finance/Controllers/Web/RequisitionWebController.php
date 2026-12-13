@@ -54,17 +54,32 @@ class RequisitionWebController extends Controller
         // Desde / Hasta (sisgere FrmReq › Buscar): solo fechas válidas
         $date = fn ($k) => ($v = $request->query($k)) && \DateTime::createFromFormat('!Y-m-d', (string) $v) ? (string) $v : null;
         [$from, $to] = [$date('from'), $date('to')];
+        // Informe Esolutionsnet 5.1: estado de pago, tipo (logística, Express, pago directo PG) y agencia
+        $payment = in_array($request->query('payment'), ['pendiente', 'parcial', 'cancelado'], true) ? $request->query('payment') : null;
+        $kind = in_array($request->query('kind'), ['normal', 'express', 'direct'], true) ? $request->query('kind') : null;
+        $agency = trim((string) $request->query('agency')) ?: null;
+        $paid = fn ($q) => $q->where('paid_amount', '>', 0);
 
         $requisitions = $this->visible($request)
-            ->with(['supplier:id,name', 'user:id,first_name,last_name'])
+            ->with(['supplier:id,name', 'user:id,first_name,last_name', 'quotations:id,requisition_id,file_path,is_selected',
+                'paymentInstallments:id,requisition_id,amount,paid_amount', 'paymentInstallments.cancellations:id,payment_installment_id,amount,paid_at,voucher_path'])
             ->withCount('items')
             ->when(array_key_exists($stage, Requisition::STAGES), fn ($q) => $q->where('stage', $stage))
+            ->when($payment === 'cancelado', fn ($q) => $q->where('stage', 'paid'))
+            ->when($payment === 'parcial', fn ($q) => $q->where('stage', 'ordered')->whereHas('paymentInstallments', $paid))
+            ->when($payment === 'pendiente', fn ($q) => $q->where('stage', 'ordered')->whereDoesntHave('paymentInstallments', $paid))
+            ->when($kind === 'direct', fn ($q) => $q->where('is_direct_payment', true))
+            ->when($kind === 'express', fn ($q) => $q->where('is_express', true))
+            ->when($kind === 'normal', fn ($q) => $q->where('is_direct_payment', false)->where('is_express', false))
+            ->when($agency, fn ($q) => $q->where('agency', $agency))
             ->when($from, fn ($q) => $q->whereDate('requested_at', '>=', $from))
             ->when($to, fn ($q) => $q->whereDate('requested_at', '<=', $to))
             ->when($search !== '', fn ($q) => $q->where(fn ($w) => $w->where('detail', 'like', "%{$search}%")
                 ->orWhere('requested_by', 'like', "%{$search}%")->orWhere('area', 'like', "%{$search}%")->orWhere('position', 'like', "%{$search}%")
                 ->orWhere('purchase_order_number', 'like', "%{$search}%")->orWhere('service_order_number', 'like', "%{$search}%")
                 ->orWhere('code', 'like', "%{$search}%")
+                // Por proveedor (razón social o RUC)
+                ->orWhereHas('supplier', fn ($sq) => $sq->where('name', 'like', "%{$search}%")->orWhere('ruc', 'like', "%{$search}%"))
                 ->when(ctype_digit($search), fn ($n) => $n->orWhere('number', (int) $search))))
             ->latest('requested_at')->latest('id')
             ->paginate(30)->withQueryString()
@@ -83,7 +98,8 @@ class RequisitionWebController extends Controller
                 'order_number'   => $r->orderNumber(),
                 'amount'         => $r->amount,
                 'currency'       => $r->currency,
-            ]);
+                'is_direct'      => (bool) $r->is_direct_payment,
+            ] + $this->paymentSummary($r));
 
         $totals = $this->visible($request)->toBase()->selectRaw('stage, count(*) as total')->groupBy('stage')->pluck('total', 'stage');
 
@@ -91,7 +107,9 @@ class RequisitionWebController extends Controller
             'requisitions' => $requisitions,
             'stages'       => Requisition::STAGES,
             'totals'       => $totals,
-            'filters'      => ['stage' => $stage, 'search' => $search, 'from' => $from, 'to' => $to],
+            'filters'      => ['stage' => $stage, 'search' => $search, 'from' => $from, 'to' => $to, 'payment' => $payment, 'kind' => $kind, 'agency' => $agency],
+            'agencies'     => $this->visible($request)->whereNotNull('agency')->distinct()->orderBy('agency')->limit(100)->pluck('agency'),
+            'can_vouchers' => $request->user()->hasPermission('treasury.view'),
             'can_create'   => $request->user()->hasPermission('requisitions.create'),
             'company_code' => app(TenantContext::class)->getOrNull()?->code,
             'can_edit_code' => $request->user()->hasPermission('company.document_code'),
@@ -853,6 +871,30 @@ class RequisitionWebController extends Controller
     ];
 
     /** Sin requisitions.view_all solo se ven los propios */
+    /**
+     * Lo que la lista muestra sin abrir el requerimiento (informe Esolutionsnet 5.2, ADJ2/ADJ5): estado de pago,
+     * armadas pagadas y monto amortizado "(N) monto", y los adjuntos (cotización, factura y vouchers 1..N).
+     */
+    private function paymentSummary(Requisition $r): array
+    {
+        $payments = $r->paymentInstallments->flatMap->cancellations->sortBy('paid_at')->values();
+        $paid = round((float) $payments->sum('amount'), 2);
+        $quote = $r->quotations->firstWhere('is_selected', true) ?? $r->quotations->firstWhere('file_path', '!=', null);
+
+        return [
+            'payment_status' => match (true) {
+                ! in_array($r->stage, ['ordered', 'paid'], true) => null,
+                $r->stage === 'paid'                             => 'cancelado',
+                $paid > 0                                        => 'parcial',
+                default                                          => 'pendiente',
+            },
+            'payments_count' => $payments->count(),
+            'paid_amount'    => $paid,
+            'quotation_id'   => $quote?->file_path ? $quote->id : null,
+            'has_invoice'    => (bool) $r->invoice_path,
+            'vouchers'       => $payments->filter(fn ($c) => $c->voucher_path)->pluck('id')->values(),
+        ];
+    }
     private function visible(Request $request): Builder
     {
         $user = $request->user();

@@ -112,6 +112,9 @@ class PayrollPaymentsTest extends TestCase
         $this->assertSame('paid', $payments[0]->fresh()->stage);
         Notification::assertSentTo(new AnonymousNotifiable, SupplierDocument::class,
             fn ($n, $c, $to) => $to->routes['mail'] === 'e45871236@acme.test' && $n->greeting === "Hola, {$ana->first_name}:" && str_starts_with($n->subject, 'Pago cancelado'));
+        // Y en su campana: depósito con monto, banco y operación (informe Esolutionsnet 6)
+        Notification::assertSentTo($ana, \App\Modules\Finance\Notifications\PayrollDeposited::class,
+            fn ($n) => str_contains($n->body(), 'S/ 2,350.75') && str_contains($n->body(), 'BCP') && str_contains($n->body(), 'PL-1'));
 
         // Si RRHH deja de tener la cuenta verificada, no se paga
         $q = PaymentInstallment::withoutGlobalScopes()->where('requisition_id', $payments[1]->id)->sole();

@@ -95,6 +95,7 @@ class PettyCashWebController extends Controller
             'created_by'     => $request->user()->id,
         ]));
         $this->audit->log('petty_cash.created', $expense, ['receipt' => $expense->receipt_number, 'amount' => $expense->amount]);
+        \App\Modules\Finance\Services\PaymentNotices::pettyCash($expense, $request->user());
 
         return back()->with('success', ($expense->movement === 'INGRESO' ? 'Ingreso' : 'Gasto') . " registrado con recibo N.º {$expense->receipt_number}.");
     }

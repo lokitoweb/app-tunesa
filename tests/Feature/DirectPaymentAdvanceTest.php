@@ -87,6 +87,18 @@ class DirectPaymentAdvanceTest extends TestCase
             'company_bank_account_id' => $account->id, 'operation_number' => 'OP-2', 'voucher' => $this->fakePdf('v2.pdf')])->assertSessionHasNoErrors();
         Notification::assertSentTo($requester, \App\Modules\Finance\Notifications\RequisitionPaid::class,
             fn ($n) => str_contains($n->body(), 'S/ 350.00') && $n->title() === 'Se registró un pago');
+        // Informe Esolutionsnet 6: también a quien aprobó y a logística, con proveedor, armada y N.º de operación
+        foreach ([$boss, $logistics] as $who) {
+            Notification::assertSentTo($who, \App\Modules\Finance\Notifications\RequisitionPaid::class,
+                fn ($n) => str_contains($n->body(), 'Taller Norte') && str_contains($n->body(), 'armada 1') && str_contains($n->body(), 'op. OP-2'));
+        }
+        // La lista muestra el pago parcial «(1) 350» y el voucher sin abrir el requerimiento (informe 5.2)
+        $this->actingAs($treasurer)->get('/requisitions?payment=parcial')->assertInertia(fn ($p) => $p->has('requisitions.data', 1)
+            ->where('requisitions.data.0.payment_status', 'parcial')->where('requisitions.data.0.payments_count', 1)
+            ->where('requisitions.data.0.paid_amount', 350)->where('requisitions.data.0.has_invoice', true)->has('requisitions.data.0.vouchers', 1)
+            ->where('can_vouchers', true));
+        $this->get('/requisitions?kind=direct')->assertInertia(fn ($p) => $p->where('requisitions.data.0.payment_status', 'cancelado')->where('requisitions.data.0.is_direct', true));
+        $this->get('/requisitions?search=Taller')->assertInertia(fn ($p) => $p->has('requisitions.data', 2)); // por proveedor
         $this->assertSame($r->id, $adv->fresh()->advance_applied_to_id);
         // Ya aplicado: no vuelve a ofrecerse
         $this->assertSame(0, PaymentInstallment::where('is_advance', true)->whereNull('advance_applied_to_id')->count());

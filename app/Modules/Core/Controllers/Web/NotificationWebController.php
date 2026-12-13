@@ -151,6 +151,9 @@ class NotificationWebController extends Controller
         if (str_starts_with($t, 'payslip') || str_starts_with($t, 'report')) {
             return ['label' => 'Planilla & Reportes', 'color' => 'primary', 'icon' => 'file-earmark-text'];
         }
+        if (str_starts_with($t, 'requisition') || str_starts_with($t, 'petty_cash') || str_starts_with($t, 'payroll')) {
+            return ['label' => 'Pagos & Compras', 'color' => 'success', 'icon' => 'cash-coin'];
+        }
         if (str_starts_with($t, 'document')) {
             return ['label' => 'Documentación', 'color' => 'info', 'icon' => 'folder-check'];
         }

@@ -6,10 +6,13 @@ use App\Modules\Core\Notifications\AppNotification;
 use App\Modules\Finance\Models\PaymentInstallment;
 use App\Modules\Finance\Services\FinanceDocumentPdf;
 
-/** A quien solicitó: Tesorería registró un pago de su requerimiento (sisgere FrmNOTIFICADOR: "Se registró un pago") */
+/**
+ * Tesorería registró un pago (total o una armada) de una orden o pago directo: a quien lo pidió, quien lo aprobó
+ * y el área responsable (PaymentNotices). Lleva N.º de orden, proveedor, monto, armada y N.º de operación.
+ */
 class RequisitionPaid extends AppNotification
 {
-    public function __construct(public readonly PaymentInstallment $installment, public readonly float $amount) {}
+    public function __construct(public readonly PaymentInstallment $installment, public readonly float $amount, public readonly ?string $operation = null) {}
 
     public function type(): string
     {
@@ -24,12 +27,20 @@ class RequisitionPaid extends AppNotification
     public function body(): string
     {
         $r = $this->installment->requisition;
+        $parts = array_filter([
+            $r->orderNumber(),
+            $r->supplier?->name,
+            ($r->is_direct_payment ? '' : "armada {$this->installment->installment}: ") . FinanceDocumentPdf::money($r->currency, $this->amount),
+            $this->operation ? "op. {$this->operation}" : null,
+            $r->is_direct_payment && ! $r->invoice_path ? 'sin factura: regularízala' : null,
+        ]);
 
-        return "{$r->orderNumber()} · cuota {$this->installment->installment}: " . FinanceDocumentPdf::money($r->currency, $this->amount) . " · {$r->detail}";
+        return implode(' · ', $parts) . " · {$r->detail}";
     }
 
     public function payload(): array
     {
-        return ['requisition_id' => $this->installment->requisition_id, 'screen' => 'requisitions'];
+        return ['requisition_id' => $this->installment->requisition_id, 'installment' => $this->installment->installment,
+            'operation' => $this->operation, 'screen' => 'requisitions'];
     }
 }

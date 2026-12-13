@@ -245,10 +245,8 @@ class TreasuryWebController extends Controller
 
         // Comprobante al proveedor o al colaborador (SMTP de la empresa) con el voucher adjunto
         $r = $p->requisition->load(['supplier', 'tenant', 'employee', 'user']);
-        // Aviso en la campana a quien pidió el requerimiento (si no es quien pagó)
-        if (! $r->isPayroll() && $r->user && $r->user_id !== $request->user()->id) {
-            rescue(fn () => $r->user->notify(new \App\Modules\Finance\Notifications\RequisitionPaid($p, (float) $data['amount'])), report: true);
-        }
+        // Aviso en la campana a solicitante, aprobador y área responsable, o al colaborador (informe Esolutionsnet 6)
+        \App\Modules\Finance\Services\PaymentNotices::paid($p, (float) $data['amount'], $data['operation_number'], $request->user());
         $email = $r->isPayroll() ? $r->employee?->email : $r->supplier?->email;
         if ($email) {
             $status = $paidOff ? 'Pago cancelado' : 'Pago amortizado';
