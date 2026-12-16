@@ -44,6 +44,11 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        // Sesión de la app que se renueva con el uso (antes vencía a los 30 días del ingreso aunque se usara a diario,
+        // y cerraba la sesión a media jornada): cada día de uso la lleva a auth.mobile_token_days desde hoy.
+        // Solo vence si no se abre en ese plazo; contraseña nueva, baja o "cerrar sesiones" la siguen cortando.
+        \App\Modules\Core\Support\MobileSession::register();
+
         // Cada request parte sin permisos memorizados (en tests y servidores que reutilizan el proceso)
         \Illuminate\Support\Facades\Event::listen(\Illuminate\Routing\Events\RouteMatched::class, fn () => \App\Modules\Core\Models\User::forgetPermissionMemo());
 

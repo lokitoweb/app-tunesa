@@ -1014,6 +1014,15 @@ final class Labels
             'NO_OPEN_ATTENDANCE'      => ['Sin conexión sin jornada abierta', 'warning'],
             'ALREADY_CLOCKED_IN'      => ['Sin conexión: entrada repetida', 'warning'],
             'PHOTO_UNREADABLE'        => ['Foto ilegible', 'warning'],
+            // Rechazos del servidor que también quedan como intento (AttendanceException)
+            'BREAK_TOO_SHORT'         => ['Refrigerio aún no cumple su duración', 'warning'],
+            'BREAK_ALREADY_STARTED'   => ['Refrigerio ya iniciado', 'secondary'],
+            'BREAK_NOT_STARTED'       => ['Refrigerio sin iniciar', 'secondary'],
+            'BREAK_ALREADY_ENDED'     => ['Refrigerio ya terminado', 'secondary'],
+            'NOT_SCHEDULED'           => ['Sin turno programado ese día', 'warning'],
+            'TRIP_CONTROLLED'         => ['Marca por bitácora de viajes', 'secondary'],
+            'CLIENT_UUID_CONFLICT'    => ['Marcación repetida', 'secondary'],
+            'SERVER_ERROR'            => ['Error del servidor', 'danger'],
         ],
         'suspicion_reason' => [
             'MOCK_LOCATION'    => ['Ubicación simulada', 'danger'],

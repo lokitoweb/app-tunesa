@@ -121,6 +121,31 @@ class AuthHardeningTest extends TestCase
         $this->assertNotNull($token);
     }
 
+    /**
+     * La sesión de la app se renueva con el uso (antes se cerraba a los 30 días del ingreso aunque se usara a
+     * diario: «Tu sesión expiró» a media jornada). Sin usarla 30 días sí vence.
+     */
+    public function test_app_session_slides_while_used_and_expires_when_idle(): void
+    {
+        $acme = $this->makeTenant('acme');
+        $this->makeUser($acme, 'employee', ['email' => 'ana@acme.pe', 'password' => 'Secret123']);
+        $plain = $this->login('acme', 'ana@acme.pe', 'Secret123')->assertOk()->json('data.token');
+        $me = function () use ($plain) {
+            $this->app['auth']->forgetGuards();
+
+            return $this->withHeaders(['Authorization' => "Bearer {$plain}", 'X-Tenant-Slug' => 'acme'])->getJson('/api/auth/me');
+        };
+
+        // Usada cada 20 días: a los 60 días sigue abierta (antes vencía el día 30)
+        foreach ([20, 20, 20] as $days) {
+            $this->travel($days)->days();
+            $me()->assertOk();
+        }
+        // 31 días sin abrirla: vence
+        $this->travel(31)->days();
+        $me()->assertUnauthorized();
+    }
+
     public function test_deactivating_a_user_revokes_all_tokens(): void
     {
         $acme = $this->makeTenant('acme');

@@ -177,6 +177,9 @@
                                         <div class="cell-sub text-warning-emphasis fw-semibold" title="Volvió después de la hora de retorno del horario"><i class="bi bi-cup-hot me-1"></i>Retorno +{{ minutes_label($att->break_late_minutes) }}</div>
                                     @endif
                                 </div>
+                            @elseif($att->shift && ! $att->shift->hasBreakWindow())
+                                {{-- Turno sin refrigerio (2 marcaciones): no falta nada; «Sin marcar» se leía como salida pendiente --}}
+                                <span class="cell-sub" title="El turno de ese día no tiene refrigerio">No aplica</span>
                             @else
                                 <span class="cell-sub">Sin marcar</span>
                             @endif
