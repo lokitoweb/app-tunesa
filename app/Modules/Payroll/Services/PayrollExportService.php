@@ -90,6 +90,11 @@ class PayrollExportService
         $justified = "(justification_status = 'approved')";
         // Tardanza que se descuenta: entrada + retorno del refrigerio (Attendance::tardinessMinutes)
         $late = Attendance::tardinessSql();
+        // Lo reconocido se descuenta primero de la tardanza y luego de la salida anticipada; el resto sigue contando
+        $recognized = Attendance::justifiedMinutesSql();
+        $lateLeft   = "(CASE WHEN {$recognized} >= {$late} THEN 0 ELSE {$late} - {$recognized} END)";
+        $early      = 'COALESCE(early_exit_minutes, 0)';
+        $earlyLeft  = "(CASE WHEN {$recognized} > {$late} THEN {$early} - ({$recognized} - {$late}) ELSE {$early} END)";
 
         $attendance = Attendance::query()
             ->whereIn('user_id', $ids)
@@ -100,11 +105,11 @@ class PayrollExportService
                 COALESCE(SUM({$payableOvertime}), 0) AS overtime_hours,
                 COALESCE(SUM(CASE WHEN overtime_status = 'pending' THEN overtime_hours ELSE 0 END), 0) AS overtime_pending_hours,
                 COALESCE(SUM(COALESCE(worked_hours, 0) - COALESCE(overtime_hours, 0) + {$payableOvertime}), 0) AS payable_hours,
-                SUM(CASE WHEN {$late} > 0 AND NOT {$justified} THEN 1 ELSE 0 END) AS late_count,
-                COALESCE(SUM(CASE WHEN {$justified} THEN 0 ELSE {$late} END), 0) AS late_minutes,
-                COALESCE(SUM(CASE WHEN {$justified} THEN 0 ELSE early_exit_minutes END), 0) AS early_exit_minutes,
-                COALESCE(SUM(CASE WHEN {$justified} AND clock_in_at IS NOT NULL AND justification_paid = 1 THEN {$late} + early_exit_minutes ELSE 0 END), 0) AS justified_minutes_paid,
-                COALESCE(SUM(CASE WHEN {$justified} AND clock_in_at IS NOT NULL AND justification_paid = 0 THEN {$late} + early_exit_minutes ELSE 0 END), 0) AS justified_minutes_unpaid,
+                SUM(CASE WHEN {$lateLeft} > 0 THEN 1 ELSE 0 END) AS late_count,
+                COALESCE(SUM({$lateLeft}), 0) AS late_minutes,
+                COALESCE(SUM({$earlyLeft}), 0) AS early_exit_minutes,
+                COALESCE(SUM(CASE WHEN justification_paid = 1 THEN {$recognized} ELSE 0 END), 0) AS justified_minutes_paid,
+                COALESCE(SUM(CASE WHEN justification_paid = 0 THEN {$recognized} ELSE 0 END), 0) AS justified_minutes_unpaid,
                 SUM(CASE WHEN status = 'absent' AND NOT {$justified} THEN 1 ELSE 0 END) AS absences,
                 SUM(CASE WHEN clock_in_at IS NULL AND {$justified} AND justification_paid = 1 THEN 1 ELSE 0 END) AS excused_paid,
                 SUM(CASE WHEN clock_in_at IS NULL AND {$justified} AND justification_paid = 0 THEN 1 ELSE 0 END) AS excused_unpaid,
@@ -112,6 +117,14 @@ class PayrollExportService
             ->groupBy('user_id')
             ->get()
             ->keyBy('user_id');
+
+        // Tiempo justificado con goce que se paga (tope: la jornada del turno), la misma regla del tareo
+        $paidJustified = Attendance::query()
+            ->whereIn('user_id', $ids)
+            ->whereBetween('work_date', [$from->toDateString(), $to->toDateString()])
+            ->where('justification_status', 'approved')->where('justification_paid', true)->whereNotNull('clock_in_at')
+            ->with(['shift', 'user'])->get()
+            ->groupBy('user_id')->map(fn ($rows) => $rows->sum(fn (Attendance $r) => $r->paidJustifiedMinutes()));
 
         $leaves = LeaveRequest::query()
             ->whereIn('user_id', $ids)
@@ -121,7 +134,7 @@ class PayrollExportService
             ->get()
             ->groupBy('user_id');
 
-        return $employees->map(function (User $user) use ($attendance, $leaves, $from, $to) {
+        return $employees->map(function (User $user) use ($attendance, $paidJustified, $leaves, $from, $to) {
             $a = $attendance->get($user->id);
             $p = $user->profile ?? new EmployeeProfile();
 
@@ -148,8 +161,8 @@ class PayrollExportService
                 'worked_hours'       => round((float) ($a->worked_hours ?? 0), 2),
                 'overtime_hours'     => round((float) ($a->overtime_hours ?? 0), 2),
                 'overtime_pending_hours' => round((float) ($a->overtime_pending_hours ?? 0), 2),
-                // Horas reales hasta la jornada base + solo las extra aprobadas
-                'payable_hours'      => round((float) ($a->payable_hours ?? 0), 2),
+                // Horas reales hasta la jornada base + solo las extra aprobadas + lo justificado con goce
+                'payable_hours'      => round((float) ($a->payable_hours ?? 0) + ($paidJustified[$user->id] ?? 0) / 60, 2),
                 'late_count'         => (int) ($a->late_count ?? 0),
                 'late_minutes'       => (int) ($a->late_minutes ?? 0),
                 'early_exit_minutes' => (int) ($a->early_exit_minutes ?? 0),

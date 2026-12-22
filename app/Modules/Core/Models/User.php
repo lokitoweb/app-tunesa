@@ -316,15 +316,16 @@ class User extends Authenticatable
     }
 
     /**
-     * Slugs de permisos del rol del usuario (memoizados por request).
+     * Slugs de permisos del rol del usuario (memoizados por request). Con $tenantId, los que le tocan en esa
+     * empresa aunque no sea la activa (avisos, vista global).
      *
      * @return array<int, string>
      */
-    public function permissionSlugs(): array
+    public function permissionSlugs(?int $tenantId = null): array
     {
         // Empresa cuyos permisos rigen: la suya, o la que supervisa por acceso asignado (su rol base, con los
         // ajustes que esa empresa hizo a ese rol; su rol propio solo existe en su empresa)
-        $tenantId = $this->permissionTenantId();
+        $tenantId ??= $this->permissionTenantId();
         $customId = $tenantId === ($this->tenant_id ? (int) $this->tenant_id : null) ? $this->custom_role_id : null;
         $cacheKey = "permission_slugs:{$tenantId}";
         // Mismo rol en la misma empresa = mismos permisos: listas de personas no consultan una vez por fila

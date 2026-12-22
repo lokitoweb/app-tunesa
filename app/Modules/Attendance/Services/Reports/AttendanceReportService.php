@@ -291,11 +291,20 @@ class AttendanceReportService
                 // Tardanza / salida anticipada justificada (RR. HH.): el día sigue trabajado con sus horas reales;
                 // esos minutos salen de "Tardanza" y van a "Justificado" (con o sin goce), igual que en planilla
                 if ($justifiedRecord = $worked->first(fn (Attendance $a) => $a->justification_status === 'approved')) {
-                    $row['justified_minutes'] = $row['late_minutes'] + $row['early_minutes'];
-                    [$row['late_minutes'], $row['early_minutes'], $row['entry_late_minutes'], $row['break_late_minutes']] = [0, 0, 0, 0];
+                    $atStake = $row['late_minutes'] + $row['early_minutes'];
+                    $left = $row['justified_minutes'] = min($atStake, $justifiedRecord->justified_minutes ?? $atStake);
+                    // Si se reconoció solo una parte, el resto sigue como tardanza (se descuenta primero de la entrada)
+                    foreach (['entry_late_minutes', 'break_late_minutes', 'early_minutes'] as $key) {
+                        $taken = min($left, $row[$key]);
+                        $row[$key] -= $taken;
+                        $left -= $taken;
+                    }
+                    $row['late_minutes'] = $row['entry_late_minutes'] + $row['break_late_minutes'];
+                    $row['payable_minutes'] += $worked->sum(fn (Attendance $a) => $a->setRelation('user', $user)->paidJustifiedMinutes());
                     if ($row['justified_minutes'] > 0) {
                         $row['note'] = trim($row['note'] . ' ' . $justifiedRecord->incidentLabel() . ' justificada'
-                            . (($pay = $justifiedRecord->justificationPayLabel()) ? ' (' . mb_strtolower($pay) . ')' : ' (sin clasificar)'));
+                            . (($pay = $justifiedRecord->justificationPayLabel()) ? ' (' . mb_strtolower($pay) . ')' : ' (sin clasificar)')
+                            . ($row['justified_minutes'] < $atStake ? ': ' . minutes_label($row['justified_minutes']) . ' de ' . minutes_label($atStake) : ''));
                     }
                 }
                 $row += self::scheduledTimes($resolved->assignment?->shift ?? $worked->first()->shift, $day) + self::dayStatus(match (true) {

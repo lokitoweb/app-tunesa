@@ -8,6 +8,7 @@ use App\Modules\Attendance\Models\OvertimeRequest;
 use App\Modules\Attendance\Services\OvertimeApproval;
 use App\Modules\Attendance\Services\OvertimeRequests;
 use App\Modules\HR\Models\LeaveRequest;
+use App\Modules\HR\Services\LeaveApprovers;
 use App\Modules\Core\Models\User;
 use App\Modules\Core\Support\PrivateFile;
 use Illuminate\Database\Eloquent\Builder;
@@ -53,10 +54,12 @@ class ApprovalWebController extends Controller
 
         $perPage = in_array((int) $request->input('per_page'), [10, 20, 50, 100], true) ? (int) $request->input('per_page') : 20;
 
+        $search = trim((string) $request->string('search')->limit(100, ''));
         $dayRequests = collect();
         if ($tab === 'overtime_requests') {
             $items = $this->overtimeRequests->approvable($user)
                 ->where('status', $status)
+                ->tap(fn ($q) => $this->whosePerson($q, 'employee', $search))
                 ->with(['employee:id,first_name,last_name,employee_code,avatar_path', 'reviewer:id,first_name,last_name'])
                 ->orderBy($status === 'pending' ? 'work_date' : 'reviewed_at', $status === 'pending' ? 'asc' : 'desc')
                 ->orderBy('start_time')
@@ -65,6 +68,7 @@ class ApprovalWebController extends Controller
         } elseif ($tab === 'overtime') {
             $items = $this->overtime->query($user)
                 ->where('overtime_status', $status)
+                ->tap(fn ($q) => $this->whosePerson($q, 'user', $search))
                 ->with(['user:id,first_name,last_name,employee_code,avatar_path', 'branch:id,name', 'shift:id,name,daily_hours', 'overtimeReviewer:id,first_name,last_name'])
                 ->orderBy($status === 'pending' ? 'work_date' : 'overtime_reviewed_at', $status === 'pending' ? 'asc' : 'desc')
                 ->orderBy('id')
@@ -72,6 +76,7 @@ class ApprovalWebController extends Controller
                 ->withQueryString();
         } elseif ($tab === 'justifications') {
             $items = Attendance::where('justification_status', $status === 'cancelled' ? 'none' : $status)
+                ->tap(fn ($q) => $this->whosePerson($q, 'user', $search))
                 ->with([
                     'user:id,first_name,last_name,employee_code,avatar_path',
                     'branch:id,name',
@@ -84,11 +89,12 @@ class ApprovalWebController extends Controller
         } else {
             $items = $this->leaveQuery($user)
                 ->where('status', $status)
+                ->tap(fn ($q) => $this->whosePerson($q, 'employee', $search))
                 ->when($request->type, fn ($q) => $q->where('type', $request->type))
                 ->with([
                     'employee:id,first_name,last_name,employee_code,avatar_path,department_id', 'reviewer:id,first_name,last_name',
                     // "Revisa": jefe de área o supervisor de sede, y RR. HH.
-                    'employee.department.head:id,first_name,last_name', 'employee.branches.supervisors:users.id,users.first_name,users.last_name',
+                    'employee.department.head:' . LeaveApprovers::COLUMNS, 'employee.branches.supervisors:' . LeaveApprovers::COLUMNS,
                 ])
                 ->orderBy('start_date')
                 ->paginate($perPage)
@@ -103,7 +109,7 @@ class ApprovalWebController extends Controller
                 ->groupBy(fn ($r) => $r->user_id . '|' . $r->work_date->toDateString());
         }
 
-        return view('approvals.index', compact('items', 'tab', 'status', 'counts', 'dayRequests'));
+        return view('approvals.index', compact('items', 'tab', 'status', 'counts', 'dayRequests', 'search'));
     }
 
     /** Aprobar o rechazar una solicitud de vacaciones / permiso / licencia */
@@ -205,6 +211,24 @@ class ApprovalWebController extends Controller
         $leave = $this->leaveQuery(Auth::user())->findOrFail($id);
 
         return PrivateFile::response('private', $leave->attachment_path, "sustento-solicitud-{$leave->id}." . pathinfo((string) $leave->attachment_path, PATHINFO_EXTENSION));
+    }
+
+    /** Buscador por colaborador: cada palabra debe estar en su nombre, apellidos, código o documento («Acosta José» en cualquier orden) */
+    private function whosePerson(Builder $query, string $relation, string $search): void
+    {
+        $words = preg_split('/[\s,%_]+/u', $search, -1, PREG_SPLIT_NO_EMPTY);
+        if (! $words) {
+            return;
+        }
+
+        $query->whereHas($relation, function ($person) use ($words) {
+            foreach ($words as $word) {
+                $person->where(fn ($w) => $w->where('first_name', 'like', "%{$word}%")
+                    ->orWhere('last_name', 'like', "%{$word}%")
+                    ->orWhere('employee_code', 'like', "%{$word}%")
+                    ->orWhere('document_number', 'like', "%{$word}%"));
+            }
+        });
     }
 
     private function leaveQuery(User $user): Builder

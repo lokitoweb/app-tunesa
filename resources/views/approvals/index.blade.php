@@ -22,6 +22,13 @@
     </div>
 </header>
 
+{{-- Fuera de la zona dinámica: al buscar no se pierde el cursor, y vale para todas las pestañas y estados --}}
+<div class="search-field mb-3">
+    <i class="bi bi-search"></i>
+    <input type="search" id="approvalsSearch" value="{{ $search }}" maxlength="100" autocomplete="off" class="form-control"
+           placeholder="Colaborador: nombre, código o DNI…" aria-label="Buscar colaborador">
+</div>
+
 {{-- Zona que se actualiza por AJAX (pestaña, estado y página) sin cambiar la URL --}}
 <div id="approvalsDynamicWrapper" class="appr-dynamic-area">
 <section class="surface">
@@ -81,7 +88,7 @@
                         <td class="cell-main">
                             @include('approvals.partials.person', ['person' => $leave->employee, 'tenantId' => $leave->tenant_id])
                             @if($leave->isPending())
-                                <div class="cell-sub" title="Puede aprobarla su jefe inmediato o RR. HH."><i class="bi bi-person-check me-1"></i>Revisa: {{ $leave->reviewersLabel() }}</div>
+                                <div class="cell-sub" title="Quién puede aprobarla hoy, según Roles y permisos"><i class="bi bi-person-check me-1"></i>Revisa: {{ $leave->reviewersLabel() }}</div>
                             @endif
                         </td>
                         <td data-label="Tipo">
@@ -327,12 +334,15 @@
                         <td>
                             <div class="row-actions">
                                 @if($att->justification_status === 'pending')
-                                    @include('approvals.partials.review-buttons', ['action' => route('attendance.review', $att->id), 'kind' => 'justification', 'who' => $att->user?->full_name, 'what' => 'Justificación del ' . $att->work_date->format('d/m/Y') . ' · ' . $att->incidentLabel(), 'payField' => $att->justifiedMinutesAtStake() !== 0 ? 'justification_paid' : null])
+                                    @include('approvals.partials.review-buttons', ['action' => route('attendance.review', $att->id), 'kind' => 'justification', 'who' => $att->user?->full_name, 'what' => 'Justificación del ' . $att->work_date->format('d/m/Y') . ' · ' . $att->incidentLabel(), 'payField' => $atStake !== 0 ? 'justification_paid' : null, 'justifyMinutes' => $atStake])
                                 @else
                                     <div>
                                         <x-status-badge type="justification_status" :value="$att->justification_status" />
                                         @if($att->justificationPayLabel())
                                             <div class="cell-sub mt-1"><i class="bi bi-cash-coin me-1"></i>{{ $att->justificationPayLabel() }}</div>
+                                        @endif
+                                        @if($part = $att->partialJustificationLabel())
+                                            <div class="cell-sub"><i class="bi bi-hourglass-split me-1"></i>Reconocido: {{ $part }}</div>
                                         @endif
                                         @if($att->reviewer)
                                             <div class="cell-sub"><i class="bi bi-person-check me-1"></i>{{ $att->reviewer->full_name }} · {{ $att->reviewed_at?->format('d/m h:i a') }}</div>
@@ -409,6 +419,12 @@
                     </div>
                     <div class="form-text">Puedes aprobar menos horas de las registradas.</div>
                 </div>
+                <div class="mb-3 d-none" id="reviewTimeBox">
+                    <label class="form-label small fw-semibold" for="reviewTime">Tiempo a reconocer (horas:minutos)</label>
+                    <input type="text" name="justified_time" id="reviewTime" inputmode="numeric" pattern="\d{1,2}:[0-5]\d" maxlength="5" autocomplete="off"
+                           title="Horas y minutos, por ejemplo 2:55" class="form-control" style="max-width: 8rem;" disabled>
+                    <div class="form-text">De <span id="reviewTimeMax"></span>. Puedes reconocer menos: el resto sigue como tardanza o salida anticipada.</div>
+                </div>
                 <fieldset class="mb-3 d-none" id="reviewPayBox">
                     <legend class="form-label small fw-semibold mb-1">Tratamiento <span class="text-body-secondary fw-normal">(obligatorio)</span></legend>
                     <div class="d-flex flex-wrap gap-3">
@@ -439,6 +455,7 @@
 let currentApprovalsState = {
     tab: '{{ $tab }}',
     status: '{{ $status }}',
+    search: @json($search),
     per_page: '{{ $items->perPage() }}',
     page: {{ $items->currentPage() }}
 };
@@ -464,6 +481,7 @@ async function loadApprovals(overrides = {}) {
         url.searchParams.set('status', currentApprovalsState.status);
         url.searchParams.set('per_page', currentApprovalsState.per_page);
         url.searchParams.set('page', currentApprovalsState.page);
+        if (currentApprovalsState.search) url.searchParams.set('search', currentApprovalsState.search);
 
         const response = await fetch(url.toString(), {
             signal: approvalsAbortController.signal,
@@ -501,6 +519,12 @@ async function loadApprovals(overrides = {}) {
         }
     }
 }
+
+let approvalsSearchTimer = null;
+document.getElementById('approvalsSearch').addEventListener('input', function () {
+    clearTimeout(approvalsSearchTimer);
+    approvalsSearchTimer = setTimeout(() => loadApprovals({ search: this.value.trim(), page: 1 }), 350);
+});
 
 function switchTab(tab) {
     let newStatus = currentApprovalsState.status;
@@ -579,6 +603,13 @@ document.addEventListener('click', function (e) {
         radio.required = withPay;
         radio.checked = false;
     });
+    const atStake = approve ? parseInt(d.justifyMinutes || '0', 10) : 0;
+    const time = document.getElementById('reviewTime');
+    document.getElementById('reviewTimeBox').classList.toggle('d-none', !atStake);
+    time.disabled = !atStake;
+    time.required = !!atStake;
+    time.value = Math.floor(atStake / 60) + ':' + String(atStake % 60).padStart(2, '0');
+    document.getElementById('reviewTimeMax').textContent = time.value;
     submit.textContent = approve ? 'Aprobar' : 'Rechazar';
     submit.className = 'btn ' + (approve ? 'btn-success' : 'btn-danger');
 

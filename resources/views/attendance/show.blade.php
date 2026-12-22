@@ -491,7 +491,7 @@
                             <div class="small">
                                 Por <span class="fw-semibold">{{ $attendance->reviewer ? $attendance->reviewer->first_name . ' ' . $attendance->reviewer->last_name : 'Administrador' }}</span>
                                 el {{ $attendance->reviewed_at?->format('d/m/Y h:i a') }}
-                                · {{ $attendance->incidentLabel() }}@if($attendance->justificationPayLabel()) · <span class="fw-semibold">{{ $attendance->justificationPayLabel() }}</span>@endif
+                                · {{ $attendance->incidentLabel() }}@if($attendance->justificationPayLabel()) · <span class="fw-semibold">{{ $attendance->justificationPayLabel() }}</span>@endif{{ ($part = $attendance->partialJustificationLabel()) ? " · Reconocido: {$part}" : '' }}
                             </div>
                             @if($attendance->review_notes)
                                 <div class="mt-1 pt-1 border-top small" style="white-space: pre-wrap; opacity: 0.95; overflow-y: auto;">
@@ -510,6 +510,16 @@
                             <div class="small text-body-secondary mb-2">
                                 {{ $attendance->incidentLabel() }} · {{ $atStake === null ? 'día completo' : ($atStake > 0 ? minutes_label($atStake) : 'sin tiempo afectado') }}
                             </div>
+                            @if($atStake)
+                                <div class="mb-3">
+                                    <label for="justified_time" class="form-label small fw-semibold mb-1">Si apruebas: tiempo a reconocer (horas:minutos)</label>
+                                    <input type="text" id="justified_time" name="justified_time" value="{{ old('justified_time', sprintf('%d:%02d', intdiv($atStake, 60), $atStake % 60)) }}"
+                                           inputmode="numeric" pattern="\d{1,2}:[0-5]\d" maxlength="5" autocomplete="off" required title="Horas y minutos, por ejemplo 2:55"
+                                           class="form-control @error('justified_time') is-invalid @enderror" style="max-width: 8rem;">
+                                    <div class="form-text">Puedes reconocer menos: el resto sigue como tardanza o salida anticipada.</div>
+                                    @error('justified_time')<div class="small text-danger mt-1" role="alert">{{ $message }}</div>@enderror
+                                </div>
+                            @endif
                             @if($atStake !== 0)
                                 {{-- Decisión del propietario: al aprobar, RR. HH. elige con o sin goce (sin valor por defecto) --}}
                                 <fieldset class="mb-3">
@@ -526,7 +536,7 @@
                                 </fieldset>
                             @endif
                             <div class="d-flex justify-content-end align-items-center gap-2">
-                                <button type="submit" name="justification_status" value="rejected" class="btn-action-reject">
+                                <button type="submit" name="justification_status" value="rejected" formnovalidate class="btn-action-reject">
                                     <i class="bi bi-x-circle fs-6"></i>
                                     <span>Rechazar</span>
                                 </button>

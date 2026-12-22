@@ -274,7 +274,7 @@ class OnboardingService
     private function assertReviewable(OnboardingProcess $process, User $reviewer): void
     {
         abort_if($reviewer->id === $process->user_id, 403, 'No puedes aprobar tu propia incorporación.');
-        abort_unless($reviewer->isSuperAdmin() || $reviewer->tenant_id === $process->tenant_id, 404);
+        abort_unless($reviewer->isSuperAdmin() || $reviewer->canActInTenant((int) $process->tenant_id), 404);
     }
 
     private function notifyReviewers(User $user): void

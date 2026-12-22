@@ -138,10 +138,13 @@ class AttendanceWebController extends Controller
             'justification_status' => ['required', 'in:approved,rejected'],
             'review_notes'         => ['nullable', 'string', 'max:500'],
             'justification_paid'   => ['nullable', 'in:0,1'],
-        ]);
+            'justified_time'       => ['nullable', 'regex:/^\d{1,2}:[0-5]\d$/'],
+        ], ['justified_time.regex' => 'Escribe el tiempo a reconocer en horas y minutos, por ejemplo 2:55.']);
+        [$hours, $minutes] = array_map('intval', explode(':', $validated['justified_time'] ?? '0:0'));
 
         $attendance->reviewJustification(Auth::user(), $validated['justification_status'], $validated['review_notes'] ?? null,
-            isset($validated['justification_paid']) ? (bool) $validated['justification_paid'] : null);
+            isset($validated['justification_paid']) ? (bool) $validated['justification_paid'] : null,
+            isset($validated['justified_time']) ? $hours * 60 + $minutes : null);
 
         $action = $validated['justification_status'] === 'approved' ? 'aprobada' : 'rechazada';
 

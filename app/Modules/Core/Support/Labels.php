@@ -71,6 +71,8 @@ final class Labels
         'tenant.express_limit_updated'       => ['Tope del Requerimiento Express cambiado', 'warning', 'lightning-charge'],
         'tenant.flag_changed'                => ['Bandera de asistencia cambiada', 'warning', 'flag'],
         'schedule.programmed'                => ['Programación de horarios guardada', 'primary', 'calendar3'],
+        'leave.approved'                     => ['Solicitud de permiso, vacaciones o licencia aprobada', 'success', 'calendar-check'],
+        'leave.rejected'                     => ['Solicitud de permiso, vacaciones o licencia rechazada', 'danger', 'calendar-x'],
         'schedule.vacation_registered'       => ['Vacaciones registradas en la programación', 'primary', 'airplane'],
 
         // Sucursales y turnos
@@ -240,6 +242,8 @@ final class Labels
         'attendance.reviewed'                => ['Marcación revisada', 'primary', 'clipboard-check'],
         'attendance.photo_viewed'            => ['Selfie de marcación consultada', 'secondary', 'eye'],
         'attendance.photos_purged'           => ['Selfies borradas por retención', 'secondary', 'trash'],
+        'attendance.justification_approved'  => ['Justificación aprobada', 'success', 'clipboard-check'],
+        'attendance.justification_rejected'  => ['Justificación rechazada', 'danger', 'clipboard-x'],
         'attendance.overtime_approved'       => ['Horas extra aprobadas', 'success', 'clock-history'],
         'attendance.overtime_rejected'       => ['Horas extra rechazadas', 'danger', 'clock-history'],
         'attendance.overtime_requested'      => ['Horas extra solicitadas', 'primary', 'clock-history'],
@@ -638,6 +642,7 @@ final class Labels
         'late_minutes'            => 'Tardanza (min)',
         'early_exit_minutes'      => 'Salida anticipada (min)',
         'justification_paid'      => 'Justificación con goce de haber',
+        'justified_minutes'       => 'Tiempo justificado reconocido',
         'with_pay'                => 'Con goce de haber',
         'break_minutes'           => 'Descanso (min)',
         'break_late_minutes'      => 'Retorno tardío del refrigerio (min)',
@@ -1154,6 +1159,7 @@ final class Labels
         'late_minutes'       => 'minutes',
         'early_exit_minutes' => 'minutes',
         'justification_paid' => 'bool',
+        'justified_minutes'  => 'minutes',
         'with_pay'           => 'bool',
         'break_minutes'      => 'minutes',
         'break_late_minutes' => 'minutes',

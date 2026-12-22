@@ -207,6 +207,30 @@ class OnboardingTest extends TestCase
         $this->assertSame('pending', $rosa->fresh()->onboarding_status);
     }
 
+    /** RR. HH. de otra empresa con acceso asignado a esta: aprueba y observa; sin acceso, no */
+    public function test_hr_with_assigned_access_reviews_hires_of_that_company(): void
+    {
+        $rosa = $this->hire();
+        $luis = $this->hire('70123457');
+        app(TenantContext::class)->clear();
+        $turismo = $this->makeTenant('turismo');
+        $edwin = $this->makeUser($turismo, 'hr_manager');
+
+        $this->web($edwin)->post(route('onboarding.approve', $rosa->id))->assertNotFound();
+        $this->post('/admin/switch-tenant', ['tenant_id' => $this->acme->id])->assertForbidden();
+        $this->assertSame('pending', $rosa->fresh()->onboarding_status);
+
+        $edwin->extraTenants()->attach($this->acme->id, ['granted_by' => $this->admin->id]);
+        User::forgetPermissionMemo();
+        $this->web($edwin->fresh())->post('/admin/switch-tenant', ['tenant_id' => $this->acme->id])->assertRedirect();
+        $this->post(route('onboarding.approve', $rosa->id))->assertRedirect(route('onboarding.index'));
+        $this->post(route('onboarding.reject', $luis->id), ['reason' => 'Falta el DNI legible'])->assertRedirect(route('onboarding.index'));
+
+        $this->assertSame('approved', $rosa->fresh()->onboarding_status);
+        $this->assertSame('rejected', $luis->fresh()->onboarding_status);
+        $this->assertSame($edwin->id, OnboardingProcess::withoutGlobalScopes()->where('user_id', $rosa->id)->value('reviewed_by'));
+    }
+
     public function test_settings_change_required_stages_documents_and_induction_course(): void
     {
         $rosa   = $this->hire();

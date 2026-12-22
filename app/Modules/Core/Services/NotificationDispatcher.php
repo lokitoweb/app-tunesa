@@ -3,8 +3,6 @@
 namespace App\Modules\Core\Services;
 
 use App\Modules\Attendance\Models\Attendance;
-use App\Modules\Core\Models\Branch;
-use App\Modules\Core\Models\Department;
 use App\Modules\HR\Models\EmployeeDocument;
 use App\Modules\HR\Models\LeaveRequest;
 use App\Modules\Payroll\Models\Payslip;
@@ -20,8 +18,8 @@ use App\Modules\Attendance\Notifications\JustificationReviewed;
 use App\Modules\Attendance\Notifications\OvertimeReviewed;
 use App\Modules\HR\Notifications\LeaveRequestReviewed;
 use App\Modules\HR\Notifications\LeaveRequestSubmitted;
+use App\Modules\HR\Services\LeaveApprovers;
 use App\Modules\Payroll\Notifications\PayslipPublished;
-use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Notification;
 
@@ -42,7 +40,7 @@ class NotificationDispatcher
         }
 
         $this->safely(function () use ($leave) {
-            $recipients = $this->approvers($leave->tenant_id, $leave->user_id);
+            $recipients = app(LeaveApprovers::class)->for($leave->tenant_id, $leave->user_id);
 
             if ($recipients->isNotEmpty()) {
                 Notification::send($recipients, new LeaveRequestSubmitted($leave->loadMissing('employee')));
@@ -54,7 +52,7 @@ class NotificationDispatcher
     public function notifyApprovers(int $tenantId, int $employeeId, AppNotification $notification): void
     {
         $this->safely(function () use ($tenantId, $employeeId, $notification) {
-            $recipients = $this->approvers($tenantId, $employeeId);
+            $recipients = app(LeaveApprovers::class)->for($tenantId, $employeeId);
             if ($recipients->isNotEmpty()) {
                 Notification::send($recipients, $notification);
             }
@@ -132,46 +130,6 @@ class NotificationDispatcher
         }
 
         $this->safely(fn () => NotifyAppUpdate::dispatch($row->tenant_id, $version)->afterCommit());
-    }
-
-    /**
-     * Jefe de área y supervisores de las sucursales del colaborador + RRHH de la empresa
-     * (si la empresa no tiene RRHH, su administrador). Nunca el propio solicitante.
-     */
-    private function approvers(int $tenantId, int $employeeId): Collection
-    {
-
-        // Todos los supervisores asignados a las sedes del colaborador (uno o varios por sede)
-        $branchIds = Branch::withoutGlobalScope(TenantScope::class)
-            ->where('tenant_id', $tenantId)
-            ->whereHas('employees', fn ($q) => $q->where('users.id', $employeeId))
-            ->pluck('id');
-        $supervisorIds = \Illuminate\Support\Facades\DB::table('branch_supervisors')->whereIn('branch_id', $branchIds)->pluck('user_id');
-
-        // Jefe inmediato: el jefe del área del colaborador
-        $departmentId = User::withoutGlobalScope(TenantScope::class)->whereKey($employeeId)->value('department_id');
-        if ($departmentId && ($headId = Department::withoutGlobalScopes()->whereKey($departmentId)->value('head_id'))) {
-            $supervisorIds->push($headId);
-        }
-
-        $users = fn () => User::withoutGlobalScope(TenantScope::class)
-            ->where('tenant_id', $tenantId)
-            ->where('status', 'active')
-            ->where('id', '!=', $employeeId);
-
-        $hr = $users()->where('role', 'hr_manager')->pluck('id');
-        if ($hr->isEmpty()) {
-            $hr = $users()->where('role', 'company_admin')->pluck('id');
-        }
-
-        // Supervisores y jefe: de la empresa o con ella asignada para supervisarla; RR. HH.: el de la empresa
-        $bosses = User::withoutGlobalScope(TenantScope::class)
-            ->where(fn ($q) => $q->where('tenant_id', $tenantId)
-                ->orWhereIn('id', \Illuminate\Support\Facades\DB::table('user_tenant_access')->where('tenant_id', $tenantId)->select('user_id')))
-            ->where('status', 'active')->where('id', '!=', $employeeId)
-            ->whereIn('id', $supervisorIds->unique())->get();
-
-        return $bosses->merge($users()->whereIn('id', $hr)->get())->unique('id')->values();
     }
 
     private function employee(int $userId): ?User

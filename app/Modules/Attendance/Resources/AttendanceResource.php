@@ -78,6 +78,7 @@ class AttendanceResource extends JsonResource
                 'has_file'=> (bool) $this->justification_file,
                 // Tratamiento elegido por RR. HH. al aprobar: true con goce, false sin goce, null sin clasificar / no aplica
                 'paid'    => $this->justification_paid,
+                'minutes' => $this->resource->justifiedMinutes(),
                 'incident'=> $this->incidentLabel(),
             ],
             'early_exit_minutes' => (int) $this->early_exit_minutes,

@@ -119,6 +119,7 @@ class Attendance extends Model
         'justification_file',
         'justification_status',
         'justification_paid',
+        'justified_minutes',
         'reviewed_by',
         'reviewed_at',
     ];
@@ -132,6 +133,7 @@ class Attendance extends Model
         'break_late_minutes'        => 'integer',
         'early_exit_minutes'        => 'integer',
         'justification_paid'        => 'boolean',
+        'justified_minutes'         => 'integer',
         'punches_incomplete'        => 'boolean',
         'clock_in_latitude'         => 'decimal:8',
         'clock_in_longitude'        => 'decimal:8',
@@ -304,12 +306,12 @@ class Attendance extends Model
         return round(max(0, (float) $this->worked_hours - (float) $this->overtime_hours), 2);
     }
 
-    /** Horas a pagar del día: jornada + horas extra aprobadas (igual que la planilla) */
+    /** Horas a pagar del día: jornada + horas extra aprobadas + tiempo justificado con goce (igual que la planilla) */
     public function payableHours(): float
     {
         $approved = $this->overtime_status === self::OVERTIME_APPROVED ? (float) $this->overtime_approved_hours : 0.0;
 
-        return round($this->regularHours() + $approved, 2);
+        return round($this->regularHours() + $approved + $this->paidJustifiedMinutes() / 60, 2);
     }
 
     /**
@@ -365,8 +367,9 @@ class Attendance extends Model
     /**
      * Aprueba o rechaza la justificación (panel y API usan esta misma regla).
      * Solo si está pendiente; la nota del revisor se agrega sin borrar lo que escribió el colaborador.
+     * $minutes: tiempo que se reconoce de la tardanza o salida anticipada (null = todo); el resto sigue contando como tal.
      */
-    public function reviewJustification(User $reviewer, string $decision, ?string $note = null, ?bool $paid = null): void
+    public function reviewJustification(User $reviewer, string $decision, ?string $note = null, ?bool $paid = null, ?int $minutes = null): void
     {
         if (! in_array($decision, ['approved', 'rejected'], true)) {
             throw new \InvalidArgumentException("Decisión inválida: {$decision}");
@@ -377,10 +380,20 @@ class Attendance extends Model
             ]);
         }
         // Decisión del propietario: con o sin goce lo elige RR. HH. en cada aprobación, sin valor por defecto
-        $needsTreatment = $decision === 'approved' && $this->justifiedMinutesAtStake() !== 0;
+        $atStake = $this->justifiedMinutesAtStake();
+        $needsTreatment = $decision === 'approved' && $atStake !== 0;
         if ($needsTreatment && $paid === null) {
             throw \Illuminate\Validation\ValidationException::withMessages([
                 'justification_paid' => 'Indica si la justificación es con goce o sin goce de haber.',
+            ]);
+        }
+        // Una falta se reconoce por el día completo: el tiempo parcial solo aplica si trabajó
+        if (! $needsTreatment || $atStake === null) {
+            $minutes = null;
+        }
+        if ($minutes !== null && ($minutes < 1 || $minutes > $atStake)) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'justified_time' => 'El tiempo a reconocer debe estar entre 1 min y ' . minutes_label($atStake) . '. Para no reconocer nada, rechaza la justificación.',
             ]);
         }
 
@@ -390,11 +403,21 @@ class Attendance extends Model
             // y su tardanza o salida anticipada queda justificada aparte (no se cuenta dos veces)
             'status'               => $decision === 'approved' && $this->clock_in_at === null ? 'excused' : $this->status,
             'justification_paid'   => $needsTreatment ? $paid : null,
+            // Todo el tiempo queda como null: si luego RR. HH. corrige la marcación, sigue siendo «todo»
+            'justified_minutes'    => $minutes === $atStake ? null : $minutes,
             'reviewed_by'          => $reviewer->id,
             'reviewed_at'          => now(),
             'notes'                => ($this->notes ? $this->notes . "\n---\n" : '')
-                . "Revisión: {$decision}. Nota: " . (filled($note) ? $note : 'Sin comentarios adicionales.'),
+                . 'Revisión: ' . ($decision === 'approved' ? 'aprobada' : 'rechazada') . '. Nota: ' . (filled($note) ? $note : 'Sin comentarios adicionales.'),
         ]);
+
+        // Quién, cuándo y cuánto reconoció: panel y API pasan por aquí
+        app(\App\Modules\Core\Services\AuditLogger::class)->log($decision === 'approved' ? 'attendance.justification_approved' : 'attendance.justification_rejected', $this, array_filter([
+            'employee_id'        => $this->user_id,
+            'work_date'          => $this->work_date?->toDateString(),
+            'justification_paid' => $this->justification_paid,
+            'justified_minutes'  => $decision === 'approved' && $atStake ? $this->justifiedMinutes() : null,
+        ], fn ($v) => $v !== null));
     }
 
     /**
@@ -404,6 +427,47 @@ class Attendance extends Model
     public function justifiedMinutesAtStake(): ?int
     {
         return $this->clock_in_at === null ? null : $this->tardinessMinutes() + (int) $this->early_exit_minutes;
+    }
+
+    /** Minutos de tardanza / salida anticipada reconocidos al aprobar (0 si no está aprobada o es una falta) */
+    public function justifiedMinutes(): int
+    {
+        $atStake = (int) $this->justifiedMinutesAtStake();
+
+        return $this->justification_status === 'approved' ? min($atStake, $this->justified_minutes ?? $atStake) : 0;
+    }
+
+    /** Lo mismo en SQL, para sumas por colaborador (planilla) */
+    public static function justifiedMinutesSql(string $table = 'attendances'): string
+    {
+        $total = '(' . self::tardinessSql($table) . " + COALESCE({$table}.early_exit_minutes, 0))";
+
+        return "(CASE WHEN {$table}.clock_in_at IS NULL OR COALESCE({$table}.justification_status, 'none') <> 'approved' THEN 0
+            WHEN {$table}.justified_minutes IS NULL OR {$table}.justified_minutes > {$total} THEN {$total} ELSE {$table}.justified_minutes END)";
+    }
+
+    /**
+     * Minutos justificados CON goce que se pagan ese día además de la jornada. Con la jornada del turno como
+     * tope: si compensó la tardanza quedándose más, ese tiempo no se paga dos veces.
+     */
+    public function paidJustifiedMinutes(): int
+    {
+        if (! $this->justification_paid || ! ($minutes = $this->justifiedMinutes())) {
+            return 0;
+        }
+        $shift = $this->shift?->forDate($this->work_date);
+        $daily = self::minutes(\App\Modules\Attendance\Services\AttendanceService::baseDailyHours($shift, $this->user));
+
+        return min($minutes, max(0, $daily - $this->regularMinutes()));
+    }
+
+    /** «2 h 55 min de 4 h 44 min» si se reconoció solo una parte; null si fue todo */
+    public function partialJustificationLabel(): ?string
+    {
+        $minutes = $this->justifiedMinutes();
+        $atStake = (int) $this->justifiedMinutesAtStake();
+
+        return $minutes > 0 && $minutes < $atStake ? minutes_label($minutes) . ' de ' . minutes_label($atStake) : null;
     }
 
     /** Tipo de incidencia del día, para RR. HH. (panel, app y exportaciones usan esta misma etiqueta) */

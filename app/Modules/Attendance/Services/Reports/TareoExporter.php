@@ -18,7 +18,8 @@ use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
  * No calcula nada propio: todo sale de AttendanceReportService (las mismas reglas del reporte de horas,
  * la Matriz tareo y planilla). Decisiones del ingeniero:
  *  - Tardanza 2 (retorno del refrigerio) se muestra y se descuenta en planilla, como la de entrada.
- *  - Total HT y Total por semana = lo marcado real; aparte, las horas que se pagan (jornada + extras aprobadas).
+ *  - Total HT y Total por semana = lo marcado real; aparte, las horas que se pagan (jornada + extras aprobadas
+ *    + tiempo justificado con goce, 22/12/2026).
  */
 class TareoExporter
 {

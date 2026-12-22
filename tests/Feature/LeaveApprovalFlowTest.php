@@ -2,7 +2,11 @@
 
 namespace Tests\Feature;
 
+use App\Modules\Core\Models\AuditLog;
 use App\Modules\Core\Models\Department;
+use App\Modules\Core\Models\User;
+use App\Modules\Core\Presenters\AuditLogPresenter;
+use App\Modules\Core\Services\RolePermissions;
 use App\Modules\HR\Models\LeaveRequest;
 use App\Modules\HR\Notifications\LeaveRequestReviewed;
 use App\Modules\HR\Notifications\LeaveRequestSubmitted;
@@ -74,6 +78,89 @@ class LeaveApprovalFlowTest extends TestCase
         $this->actingIn($alone, $acme)->postJson('/api/leave-requests', [
             'type' => 'permission', 'start_date' => '2026-11-03', 'end_date' => '2026-11-03', 'reason' => 'Trámite',
         ])->assertCreated()->assertJsonPath('data.reviewers', 'RR. HH.');
+    }
+
+    /** Roles y permisos manda: sin permiso de aprobar no llega el aviso ni se le nombra; si RR. HH. tampoco puede, los administradores */
+    public function test_only_who_can_approve_today_is_notified_and_named(): void
+    {
+        $this->seedRoles();
+        Notification::fake();
+        $acme = $this->makeTenant('acme');
+        $admin = $this->makeUser($acme, 'company_admin');
+        $hr = $this->makeUser($acme, 'hr_manager');
+        $supervisor = $this->makeUser($acme, 'supervisor', ['first_name' => 'Sandy', 'last_name' => 'Sede']);
+        $other = $this->makeTenant('other');
+        $guest = $this->makeUser($other, 'supervisor', ['first_name' => 'Karina', 'last_name' => 'Invitada']);
+        $guest->extraTenants()->attach($acme->id, ['granted_by' => $admin->id]);
+        $branch = $this->makeBranch($acme);
+        $branch->syncSupervisors([$supervisor->id, $guest->id]);
+        $emp = $this->makeUser($acme);
+        $emp->branches()->attach($branch->id, ['is_primary' => true, 'assigned_from' => '2026-01-01']);
+
+        $ask = function (string $day) use ($emp, $acme) {
+            Notification::fake();
+            User::forgetPermissionMemo();
+
+            return $this->actingIn($emp->fresh(), $acme)->postJson('/api/leave-requests', [
+                'type' => 'permission', 'start_date' => $day, 'end_date' => $day, 'reason' => 'Trámite',
+            ])->assertCreated()->json('data.reviewers');
+        };
+        $deny = function (string $role) use ($acme, $admin) {
+            $roles = app(RolePermissions::class);
+            $roles->save($acme, $role, array_values(array_diff($roles->effective($acme)[$role], ['leave.approve_team', 'leave.approve_all'])), $admin->id);
+        };
+
+        // Estándar: igual que siempre
+        $this->assertSame('Karina Invitada o Sandy Sede (supervisores de sede) o RR. HH.', $ask('2026-11-02'));
+        Notification::assertSentTo([$supervisor, $guest, $hr], LeaveRequestSubmitted::class);
+        Notification::assertNotSentTo($admin, LeaveRequestSubmitted::class);
+
+        // La empresa quita aprobar al supervisor: rige aquí también para el invitado de otra empresa
+        $deny('supervisor');
+        $this->assertSame('RR. HH.', $ask('2026-11-03'));
+        Notification::assertSentTo($hr, LeaveRequestSubmitted::class);
+        Notification::assertNotSentTo([$supervisor, $guest, $admin], LeaveRequestSubmitted::class);
+
+        // Y a RR. HH.: queda la administración
+        $deny('hr_manager');
+        $this->assertSame('Administración', $ask('2026-11-04'));
+        Notification::assertSentTo($admin, LeaveRequestSubmitted::class);
+        Notification::assertNotSentTo([$supervisor, $guest, $hr], LeaveRequestSubmitted::class);
+
+        // El supervisor ya no entra a Aprobaciones pero sigue programando; el administrador sí las ve
+        $this->app['auth']->forgetGuards();
+        $this->flushHeaders();
+        $this->actingAs($supervisor->fresh())->get('/approvals')->assertForbidden();
+        $this->get('/shifts/schedule')->assertOk();
+        $this->actingAs($admin)->get('/approvals')->assertOk()->assertSee('Revisa: Administración');
+    }
+
+    public function test_every_review_from_web_or_app_is_in_the_audit_log(): void
+    {
+        $this->seedRoles();
+        Notification::fake();
+        $acme = $this->makeTenant('acme');
+        $hr = $this->makeUser($acme, 'hr_manager');
+        $emp = $this->makeUser($acme);
+        [$web, $app] = array_map(fn ($day) => LeaveRequest::create([
+            'tenant_id' => $acme->id, 'user_id' => $emp->id, 'type' => 'permission', 'start_date' => $day, 'end_date' => $day,
+            'days' => 1, 'reason' => 'Trámite', 'status' => 'pending',
+        ]), ['2026-11-02', '2026-11-03']);
+
+        // Sin elegir con / sin goce no se aprueba ni se registra
+        $this->actingAs($hr)->post("/approvals/leave/{$web->id}", ['decision' => 'approved'])->assertSessionHasErrors('with_pay');
+        $this->assertSame(0, AuditLog::where('subject_type', 'LeaveRequest')->count());
+
+        $this->actingAs($hr)->withHeader('User-Agent', 'PC-RRHH')->post("/approvals/leave/{$web->id}", ['decision' => 'approved', 'with_pay' => '1'])->assertSessionHas('success');
+        $log = AuditLog::where('action', 'leave.approved')->where('subject_id', $web->id)->sole();
+        $this->assertSame([$hr->id, $acme->id, 'PC-RRHH'], [$log->user_id, $log->tenant_id, $log->user_agent]);
+        $this->assertNotNull($log->ip);
+        $row = AuditLogPresenter::make($log);
+        $this->assertStringContainsString($emp->full_name, $row->subjectLabel());
+        $this->assertSame(['Tipo' => 'Permiso', 'Desde' => '02/11/2026', 'Hasta' => '02/11/2026', 'Días' => '1', 'Con goce de haber' => 'Sí'], $row->contextPairs());
+
+        $this->actingIn($hr, $acme)->postJson("/api/approvals/leave-requests/{$app->id}/reject", ['notes' => 'Falta personal'])->assertOk();
+        $this->assertSame($hr->id, AuditLog::where('action', 'leave.rejected')->where('subject_id', $app->id)->sole()->user_id);
     }
 
     public function test_hr_sets_the_area_head_in_organization(): void

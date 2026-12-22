@@ -6,6 +6,7 @@ use App\Modules\Core\Models\User;
 use App\Modules\Core\Models\Concerns\BelongsToBranchScope;
 use App\Modules\Core\Models\Concerns\BelongsToTenant;
 use App\Modules\Core\Models\Concerns\HasDateOnlyColumns;
+use App\Modules\HR\Services\LeaveApprovers;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Model;
@@ -108,6 +109,16 @@ class LeaveRequest extends Model
             'reviewed_at'  => now(),
             'review_notes' => $notes,
         ]);
+
+        // Quién, cuándo y desde qué equipo: panel y app pasan por aquí
+        app(\App\Modules\Core\Services\AuditLogger::class)->log($decision === 'approved' ? 'leave.approved' : 'leave.rejected', $this, array_filter([
+            'name'       => $this->employee?->full_name,
+            'type'       => $this->type,
+            'start_date' => $this->start_date?->toDateString(),
+            'end_date'   => $this->end_date?->toDateString(),
+            'days'       => (float) $this->days,
+            'with_pay'   => $this->with_pay,
+        ], fn ($v) => $v !== null));
     }
 
     /** "Con goce" / "Sin goce" / null (pendiente, rechazada o aprobada antes de clasificar) */
@@ -155,23 +166,27 @@ class LeaveRequest extends Model
     /**
      * Quién revisa la solicitud, para mostrarlo claro al colaborador y en el
      * panel: su jefe inmediato (jefe de área o, si no hay, supervisor de sede)
-     * y RR. HH. Requiere employee.department.head y employee.branches.supervisors.
+     * y RR. HH., solo quienes hoy pueden aprobar (LeaveApprovers). Requiere employee.department.head y
+     * employee.branches.supervisors con LeaveApprovers::COLUMNS.
      */
     public function reviewersLabel(): string
     {
         $employee = $this->employee;
         // users.department es una columna de texto: la relación se lee aparte
         $department = $employee?->relationLoaded('department') ? $employee->getRelation('department') : $employee?->department()->first();
-        $head = $department?->head;
+        $can = fn ($u) => $u && $u->id !== $employee->id && LeaveApprovers::canReviewTeam($u, (int) $this->tenant_id);
+        $head = $can($department?->head) ? $department->head : null;
         // Supervisores de sus sedes (uno o varios), sin el propio colaborador
-        $supervisors = $employee?->branches->flatMap(fn ($b) => $b->supervisors)->reject(fn ($s) => $s->id === $employee->id)->unique('id')->values() ?? collect();
-        $boss = $head && $head->id !== $employee->id
+        $supervisors = $employee?->branches->flatMap(fn ($b) => $b->supervisors)->filter($can)->unique('id')->values() ?? collect();
+        $boss = $head
             ? "{$head->full_name} (jefe de área)"
             : ($supervisors->isNotEmpty()
                 ? $supervisors->pluck('full_name')->join(', ', ' o ') . ($supervisors->count() > 1 ? ' (supervisores de sede)' : ' (supervisor de sede)')
                 : null);
 
-        return $boss ? "{$boss} o RR. HH." : 'RR. HH.';
+        $office = app(LeaveApprovers::class)->officeLabel((int) $this->tenant_id);
+
+        return $boss ? "{$boss} o {$office}" : $office;
     }
 
     /** Solicitudes que se cruzan con el rango [from, to] */

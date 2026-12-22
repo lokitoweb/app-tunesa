@@ -641,9 +641,12 @@ class AttendanceController extends Controller
         $attendance = Attendance::where('tenant_id', current_tenant_id())
             ->findOrFail($id);
 
-        $request->validate(['note' => ['sometimes', 'nullable', 'string', 'max:500'], 'paid' => ['sometimes', 'nullable', 'boolean']]);
+        $request->validate(['note' => ['sometimes', 'nullable', 'string', 'max:500'], 'paid' => ['sometimes', 'nullable', 'boolean'],
+            // Minutos que se reconocen de la tardanza o salida anticipada (sin enviar = todo)
+            'minutes' => ['sometimes', 'nullable', 'integer', 'min:1']]);
         $attendance->reviewJustification($request->user(), 'approved', $request->input('note'),
-            $request->input('paid') === null ? null : $request->boolean('paid'));
+            $request->input('paid') === null ? null : $request->boolean('paid'),
+            $request->filled('minutes') ? $request->integer('minutes') : null);
 
         return response()->json([
             'success' => true,

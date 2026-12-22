@@ -25,7 +25,7 @@ class JustificationReviewed extends AppNotification
         $day = $this->attendance->work_date?->format('d/m/Y');
 
         return $this->approved()
-            ? "Tu justificación del {$day} fue aprobada."
+            ? "Tu justificación del {$day} fue aprobada." . (($part = $this->attendance->partialJustificationLabel()) ? " Se reconoció {$part}." : '')
             : "Tu justificación del {$day} fue rechazada.";
     }
 
