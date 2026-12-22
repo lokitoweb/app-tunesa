@@ -157,7 +157,8 @@ class LeaveApprovalFlowTest extends TestCase
         $this->assertNotNull($log->ip);
         $row = AuditLogPresenter::make($log);
         $this->assertStringContainsString($emp->full_name, $row->subjectLabel());
-        $this->assertSame(['Tipo' => 'Permiso', 'Desde' => '02/11/2026', 'Hasta' => '02/11/2026', 'Días' => '1', 'Con goce de haber' => 'Sí'], $row->contextPairs());
+        // MySQL guarda el JSON con sus claves en otro orden
+        $this->assertEquals(['Tipo' => 'Permiso', 'Desde' => '02/11/2026', 'Hasta' => '02/11/2026', 'Días' => '1', 'Con goce de haber' => 'Sí'], $row->contextPairs());
 
         $this->actingIn($hr, $acme)->postJson("/api/approvals/leave-requests/{$app->id}/reject", ['notes' => 'Falta personal'])->assertOk();
         $this->assertSame($hr->id, AuditLog::where('action', 'leave.rejected')->where('subject_id', $app->id)->sole()->user_id);
