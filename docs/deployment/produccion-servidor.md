@@ -500,3 +500,23 @@ Un APK de `release` exige `https://`; no apuntes una build de producción a una 
    `php artisan config:cache`.
 3. Para el comodín `*.group-cyp.com` con nube naranja necesitas el certificado de borde de Cloudflare
    (incluido en el plan gratis para un nivel de subdominio).
+
+## Suspender el hosting por falta de pago
+
+Aparte de suspender el sistema desde el panel: corta solo group-cyp.com en Nginx, muestra «Hosting suspendido»
+(la app recibe `SERVICE_SUSPENDED`) y detiene las tareas de `cyp`. No borra nada ni toca los otros sitios.
+Se instala una vez, como root (repetir el mismo comando si el script cambia):
+
+```bash
+install -m 755 /var/www/group-cyp.com/app/scripts/hosting-suspension.sh /usr/local/sbin/hosting-suspension
+```
+
+| Comando | Qué hace |
+| --- | --- |
+| `hosting-suspension programar 12:01` | Valida Nginx ya y corta hoy a esa hora (Lima). Se pierde si el servidor se reinicia antes |
+| `hosting-suspension cancelar` | Anula lo programado |
+| `hosting-suspension suspender` | Corta en ese momento |
+| `hosting-suspension reactivar` | Vuelve a la normalidad y restaura las tareas |
+| `hosting-suspension estado` | Activo o suspendido, lo programado y el motivo si el último corte falló |
+
+Mientras esté suspendido nadie puede marcar asistencia y el despliegue automático se detiene.
