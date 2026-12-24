@@ -159,16 +159,14 @@ class _NewRequestScreenState extends ConsumerState<NewRequestScreen> {
                 margin: const EdgeInsets.only(top: 12),
                 color: Theme.of(context).colorScheme.secondaryContainer,
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 10, 4, 4),
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  padding: const EdgeInsets.all(12),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                     const Text('El permiso por horas es solo para salir antes de tu hora. Las horas extras se solicitan en su propia opción.'),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: TextButton.icon(
-                        onPressed: () => context.push('/overtime/new'),
-                        icon: const Icon(Icons.more_time_rounded),
-                        label: const Text('Solicitar horas extras'),
-                      ),
+                    const SizedBox(height: 12),
+                    FilledButton.icon(
+                      onPressed: () => context.push('/overtime/new'),
+                      icon: const Icon(Icons.more_time_rounded),
+                      label: const Text('Solicitar horas extras'),
                     ),
                   ]),
                 ),

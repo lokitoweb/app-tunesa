@@ -30,9 +30,9 @@ class QuickActions extends ConsumerWidget {
       if (ref.watch(authControllerProvider.select((s) => s.user?.canCreateRequisitions ?? false)))
         const _Action('Pedir', 'Requerimiento', Icons.shopping_cart_rounded, Color(0xFF7C3AED), '/requisitions'),
       if (newsOn) _Action('Ver', 'Comunicados', Icons.campaign_rounded, const Color(0xFFF59E0B), '/announcements', badge: unreadNews),
-      if (docsOn) _Action('Ver', 'Documentos', Icons.folder_copy_rounded, Color.lerp(scheme.primary, Colors.black, 0.2)!, '/company-documents', badge: pendingDocs),
-      _Action('Mis', 'Horas extra', Icons.more_time_rounded, scheme.primary, '/overtime'),
+      _Action('Mis', 'Horas extras', Icons.more_time_rounded, scheme.primary, '/overtime'),
       if (ref.watch(benefitsEnabledProvider)) const _Action('Mis', 'Beneficios', Icons.card_giftcard_rounded, Color(0xFF0EA5A4), '/benefits'),
+      if (docsOn) _Action('Ver', 'Documentos', Icons.folder_copy_rounded, Color.lerp(scheme.primary, Colors.black, 0.2)!, '/company-documents', badge: pendingDocs),
     ];
     final visible = visibleQuickActions(actions);
     if (visible.isEmpty) return const SizedBox.shrink();

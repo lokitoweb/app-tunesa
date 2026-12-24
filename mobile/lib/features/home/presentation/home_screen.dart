@@ -92,11 +92,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     return Scaffold(
       // Logo de la empresa del usuario (llega con su configuración al ingresar); la sede se ve en "Mi perfil"
       appBar: AppBar(
-        // Solo el logo (la pestaña de abajo ya dice "Inicio"); el Row lo deja a la izquierda
-        title: Row(children: [
-          const BrandLogo(height: 32),
-          if (Env.buildDate.isNotEmpty) const Expanded(child: Center(child: BuildStamp(Env.buildDate))),
-        ]),
+        titleSpacing: 0,
+        title: const HomeTitle(buildDate: Env.buildDate),
         actions: const [NotificationBell(), SizedBox(width: 4)],
       ),
       body: RefreshIndicator(
@@ -154,7 +151,25 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 }
 
-/// Saludo de Inicio: foto, nombre y fecha sobre el azul de la marca.
+/// Logo de la empresa (la pestaña de abajo ya dice "Inicio") y, centrada en el espacio que queda
+/// hasta la campana, la fecha de la versión. Va con `titleSpacing: 0`.
+class HomeTitle extends StatelessWidget {
+  const HomeTitle({super.key, required this.buildDate});
+
+  final String buildDate;
+
+  @override
+  Widget build(BuildContext context) => Row(children: [
+        const SizedBox(width: 16),
+        const BrandLogo(height: 32),
+        if (buildDate.isNotEmpty)
+          Expanded(
+            // 12 a la izquierda = margen interno del botón de la campana: mismo aire a ambos lados
+            child: Padding(padding: const EdgeInsets.only(left: 12), child: Center(child: BuildStamp(buildDate))),
+          ),
+      ]);
+}
+
 /// "Última actualización 17/11/2026": fecha en que se compiló la app instalada (YYYY-MM-DD), para
 /// saber de un vistazo si el colaborador tiene la versión al día. Se achica sola en pantallas angostas.
 class BuildStamp extends StatelessWidget {
@@ -170,29 +185,16 @@ class BuildStamp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final text = label(isoDate);
-    return Semantics(
-      label: text,
-      excludeSemantics: true,
-      child: FittedBox(
-        fit: BoxFit.scaleDown,
-        child: DecoratedBox(
-          decoration: BoxDecoration(color: scheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(999)),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Icon(Icons.update_rounded, size: 14, color: scheme.primary),
-              const SizedBox(width: 4),
-              Text(text, style: Theme.of(context).textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant)),
-            ]),
-          ),
-        ),
-      ),
+    // Color de la barra (cada empresa puede tener la suya, clara u oscura)
+    final color = DefaultTextStyle.of(context).style.color?.withValues(alpha: 0.75);
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Text(label(isoDate), style: Theme.of(context).textTheme.labelMedium?.copyWith(color: color)),
     );
   }
 }
 
+/// Saludo de Inicio: foto, nombre y fecha sobre el azul de la marca.
 class HomeGreeting extends StatelessWidget {
   const HomeGreeting({super.key, required this.name, required this.initials, this.avatarUrl});
 
