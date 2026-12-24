@@ -2,6 +2,7 @@
 
 use App\Modules\Core\Controllers\SecureFileController;
 use App\Modules\Core\Controllers\Web\AccountWebController;
+use App\Modules\Core\Controllers\Web\AppDownloadController;
 use App\Modules\Core\Controllers\Web\AuditLogWebController;
 use App\Modules\Core\Controllers\Web\AuthController;
 use App\Modules\Core\Controllers\Web\BranchWebController;
@@ -37,6 +38,9 @@ Route::get('/secure-files/{kind}/{id}', [SecureFileController::class, 'show'])
 Route::get('/privacidad', [LegalController::class, 'privacy'])->name('legal.privacy');
 Route::get('/eliminar-cuenta', [LegalController::class, 'deletionForm'])->name('legal.account-deletion');
 Route::post('/eliminar-cuenta', [LegalController::class, 'deletionStore'])->name('legal.account-deletion.store')->middleware('throttle:5,1');
+
+// Descarga de la app Android (última versión publicada): para compartir y para las apps que aún no se actualizan solas
+Route::get('/app/descargar', AppDownloadController::class)->name('app.download');
 
 // Rutas públicas de autenticación
 Route::middleware('guest')->group(function () {

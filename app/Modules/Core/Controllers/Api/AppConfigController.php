@@ -51,7 +51,7 @@ class AppConfigController extends Controller
 
         return response()->json([
             'success' => true,
-            'data'    => $effective->toAppConfig(),
+            'data'    => $effective->toAppConfig($request->header('X-App-Channel')),
             'meta'    => ['config_version' => $effective->configVersion()],
         ]);
     }

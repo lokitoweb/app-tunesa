@@ -11,7 +11,7 @@ use Symfony\Component\HttpFoundation\Response;
  * Middleware: EnsureSupportedAppVersion (alias app.version)
  *
  * Si la app envía X-App-Version menor que la versión mínima de su empresa y
- * la empresa exige actualizar (force_update), responde 426 para que la app
+ * la empresa exige actualizar (a mano o por el plazo de una versión nueva), responde 426 para que la app
  * muestre la pantalla de "Actualiza la app". Va después de [tenant].
  * No aplica a /api/auth/* (login, logout) ni a /api/app/config.
  */
@@ -37,8 +37,9 @@ class EnsureSupportedAppVersion
             self::rememberNewerVersion($version, $settings, $tenant);
         }
 
-        if ($settings->force_update && $settings->isBelowMinimum($version)) {
-            $mobile = $settings->mobile();
+        $channel = $request->header('X-App-Channel');
+        if ($settings->mustUpdate($version, $channel)) {
+            $mobile = $settings->mobile($channel);
 
             return response()->json([
                 'success' => false,

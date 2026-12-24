@@ -25,6 +25,7 @@ final apiClientProvider = Provider<ApiClient>((ref) {
     ref.watch(sessionStorageProvider),
     baseUrl: ref.read(baseUrlProvider),
     appVersion: ref.watch(appVersionProvider),
+    appChannel: ref.watch(appChannelProvider),
     onUnauthorized: () => ref.read(authControllerProvider.notifier).sessionExpired(),
     onUpdateRequired: (min, latest) => ref.read(serverUpdateRequiredProvider.notifier).report(min, latest),
     onNetworkResult: (ok) => ref.read(baseUrlProvider.notifier).reportNetworkResult(ok: ok),

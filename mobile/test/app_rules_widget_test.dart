@@ -303,8 +303,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Actualiza la app'), findsOneWidget);
-    expect(find.text('soporte@tunesa.app'), findsOneWidget);
+    expect(find.text('Actualiza para continuar'), findsOneWidget);
+    expect(find.textContaining('soporte@tunesa.app'), findsOneWidget);
     expect(find.text('Código de empresa'), findsNothing);
   });
 
@@ -321,7 +321,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Actualiza la app'), findsNothing);
+    expect(find.text('Actualiza para continuar'), findsNothing);
     expect(find.text('Ingresar'), findsOneWidget);
   });
 }

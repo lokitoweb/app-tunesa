@@ -305,6 +305,7 @@ class _AppShell extends ConsumerWidget {
         const UpdateBanner(),
         const OfflineSyncListener(),
         const PushListener(),
+        const PlayUpdateListener(),
         Expanded(child: shell),
       ]),
       bottomNavigationBar: NavigationBar(

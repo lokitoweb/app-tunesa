@@ -23,7 +23,8 @@ código y el CI lo revisa en cada cambio; abajo queda lo que se hace a mano en
 ## Pasos en Play Console (una sola vez)
 
 1. **Crear la app**: nombre *Tunesa*, idioma español (Latinoamérica), App, Gratis.
-2. **Firma (Play App Signing)**: acepta que Google guarde la llave de la app. Sube el `.aab`
+2. **Firma (Play App Signing)**: elige usar **tu propia llave** (la misma del APK), no una generada por Google: así
+   los celulares que ya tienen el APK se actualizan desde la tienda sin desinstalar. Sube el `.aab`
    firmado con tu llave de subida (`ANDROID_KEYSTORE_BASE64` en los secrets del repo).
    Después copia el **SHA-256 del certificado de firma de la app** (Configuración › Integridad
    de la app) y guárdalo en la variable del repo `APP_CERT_SHA256` junto a la huella de tu llave

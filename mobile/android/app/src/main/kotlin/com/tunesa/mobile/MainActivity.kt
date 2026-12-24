@@ -38,6 +38,9 @@ class MainActivity : FlutterActivity() {
                 }
                 result.success(openNotificationSettings())
             }
+
+        // Canal "tunesa/app_update": actualización dentro de la app (AppUpdate.kt)
+        AppUpdate(this).register(flutterEngine.dartExecutor.binaryMessenger)
     }
 
     private fun openNotificationSettings(): Boolean {

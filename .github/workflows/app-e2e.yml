@@ -182,7 +182,12 @@ jobs:
         timeout-minutes: 20
         run: |
           flutter pub get
+          mkdir -p build/e2e
+          # Dos versiones para probar la actualización dentro de la app (scripts/e2e_update.py)
+          flutter build apk --debug --target-platform android-x64 --dart-define-from-file=env/dev.json --build-name=9.9.9 --build-number=9999
+          cp build/app/outputs/flutter-apk/app-debug.apk build/e2e/nueva.apk
           flutter build apk --debug --dart-define-from-file=env/dev.json
+          cp build/app/outputs/flutter-apk/app-debug.apk build/e2e/vieja.apk
 
       - name: Recorrido de la app en el emulador (Android API ${{ matrix.api-level }})
         uses: reactivecircus/android-emulator-runner@v2
@@ -200,7 +205,20 @@ jobs:
           disable-animations: true
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           working-directory: mobile
-          script: flutter test integration_test --dart-define-from-file=env/dev.json -d emulator-5554 --reporter expanded
+          # Cada línea corre aparte: si una falla, el paso falla
+          script: |
+            flutter test integration_test --dart-define-from-file=env/dev.json -d emulator-5554 --reporter expanded
+            php ../artisan storage:link
+            php scripts/e2e_release.php build/e2e/nueva.apk 9.9.9 9999
+            python3 scripts/e2e_update.py build/e2e/vieja.apk build/e2e/nueva.apk 9.9.9 build/e2e/capturas
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: actualizacion-api-${{ matrix.api-level }}
+          path: mobile/build/e2e/capturas/
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Log del backend
         if: failure()

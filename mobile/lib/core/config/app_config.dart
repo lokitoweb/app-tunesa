@@ -115,6 +115,54 @@ class BrandingConfig {
       };
 }
 
+/// APK de una versión para un tipo de procesador.
+class UpdateFile {
+  const UpdateFile({required this.url, required this.size, required this.sha256});
+
+  final String url;
+  final int size;
+  final String sha256;
+
+  static UpdateFile? fromJson(Object? raw) {
+    final json = _map(raw);
+    final url = _httpUrl(json['url']);
+    final size = _int(json['size']) ?? 0;
+    final sha = _str(json['sha256'])?.toLowerCase();
+    if (url == null || size <= 0 || sha == null || sha.length != 64) return null;
+    return UpdateFile(url: url, size: size, sha256: sha);
+  }
+
+  Map<String, dynamic> toJson() => {'url': url, 'size': size, 'sha256': sha256};
+}
+
+/// Versión de Android que la app puede descargar e instalar ella misma (`mobile.android_update`).
+class AndroidUpdate {
+  const AndroidUpdate({required this.version, required this.versionCode, required this.files});
+
+  final String version;
+  final int versionCode;
+
+  /// Por procesador: `arm64-v8a`, `universal`...
+  final Map<String, UpdateFile> files;
+
+  /// El APK de este teléfono; si no hay uno propio, el universal.
+  UpdateFile? fileFor(String? abi) => files[abi] ?? files['universal'];
+
+  static AndroidUpdate? fromJson(Object? raw) {
+    final json = _map(raw);
+    final version = _str(json['version']);
+    final code = _int(json['version_code']);
+    final files = <String, UpdateFile>{
+      for (final e in _map(json['files']).entries) e.key: ?UpdateFile.fromJson(e.value),
+    };
+    if (version == null || code == null || files.isEmpty) return null;
+    return AndroidUpdate(version: version, versionCode: code, files: files);
+  }
+
+  Map<String, dynamic> toJson() =>
+      {'version': version, 'version_code': versionCode, 'files': files.map((k, f) => MapEntry(k, f.toJson()))};
+}
+
 class MobileConfig {
   const MobileConfig({
     this.apiBaseUrl,
@@ -122,6 +170,8 @@ class MobileConfig {
     this.latestVersion,
     this.forceUpdate = false,
     this.updateUrl,
+    this.updateNotes,
+    this.androidUpdate,
     this.selfieRequired = true,
     this.faceDetectionRequired = false,
     this.offlineModeEnabled = false,
@@ -142,6 +192,12 @@ class MobileConfig {
 
   /// Enlace de descarga (tienda o APK) para el botón "Actualizar"; null = sin botón.
   final String? updateUrl;
+
+  /// Novedades de la versión, una por línea (panel › Marca y app).
+  final String? updateNotes;
+
+  /// Actualización dentro de la app; null = no hay o la app viene de una tienda.
+  final AndroidUpdate? androidUpdate;
   final bool selfieRequired;
   final bool faceDetectionRequired;
   final bool offlineModeEnabled;
@@ -177,6 +233,8 @@ class MobileConfig {
       latestVersion: _str(json['latest_version']),
       forceUpdate: _bool(json['force_update'], false),
       updateUrl: _httpsUrl(json['update_url']),
+      updateNotes: _str(json['update_notes']),
+      androidUpdate: AndroidUpdate.fromJson(json['android_update']),
       selfieRequired: _bool(json['selfie_required'], true),
       faceDetectionRequired: _bool(json['face_detection_required'], false),
       offlineModeEnabled: _bool(json['offline_mode_enabled'], false),
@@ -197,6 +255,8 @@ class MobileConfig {
         'latest_version': latestVersion,
         'force_update': forceUpdate,
         'update_url': updateUrl,
+        'update_notes': updateNotes,
+        'android_update': androidUpdate?.toJson(),
         'selfie_required': selfieRequired,
         'face_detection_required': faceDetectionRequired,
         'offline_mode_enabled': offlineModeEnabled,

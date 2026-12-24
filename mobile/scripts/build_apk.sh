@@ -59,8 +59,11 @@ EXTRA_DEFINES+=("--dart-define=BUILD_DATE=$(TZ=America/Lima date +%Y-%m-%d)")
 # En GitHub cada compilación sube la versión sola: major.minor de pubspec.yaml + n.º de compilación
 if [[ -n "${APP_BUILD_NUMBER:-}" ]]; then
   BASE_VERSION=$(sed -n 's/^version: *\([0-9]*\.[0-9]*\)\..*/\1/p' pubspec.yaml)
-  EXTRA_DEFINES+=("--build-name=${BASE_VERSION}.${APP_BUILD_NUMBER}" "--build-number=${APP_BUILD_NUMBER}")
-  echo "Versión de la app: ${BASE_VERSION}.${APP_BUILD_NUMBER} (${APP_BUILD_NUMBER})"
+  # versionCode = 2000 + n.º: Android solo instala encima un número mayor, y los APK livianos anteriores
+  # salían como 2000 + n.º (Flutter sumaba 2000 por ser arm64). Igual en el liviano, el universal y el .aab.
+  VERSION_CODE=$((2000 + APP_BUILD_NUMBER))
+  EXTRA_DEFINES+=("--build-name=${BASE_VERSION}.${APP_BUILD_NUMBER}" "--build-number=${VERSION_CODE}")
+  echo "Versión de la app: ${BASE_VERSION}.${APP_BUILD_NUMBER} (${VERSION_CODE})"
 fi
 if [[ -n "${API_BASE_URL:-}" ]]; then
   EXTRA_DEFINES+=("--dart-define=API_BASE_URL=${API_BASE_URL}")
@@ -134,7 +137,7 @@ echo
 echo "APK listo: $OUT"
 
 if [[ "$MODE" == "release" ]]; then
-  python3 scripts/check_play_requirements.py "$OUT"
+  python3 scripts/check_play_requirements.py --direct "$OUT"
 fi
 
 # APK liviano solo para celulares de 64 bits (casi todos los Android actuales):
@@ -143,12 +146,18 @@ if [[ "${BUILD_ARM64:-1}" == "1" ]]; then
   flutter build apk "--${MODE}" --split-per-abi --target-platform android-arm64 --dart-define-from-file="$ENV_FILE" ${OBFUSCATE[@]+"${OBFUSCATE[@]}"} ${EXTRA_DEFINES[@]+"${EXTRA_DEFINES[@]}"}
   ARM64_OUT="$OUT_DIR/tunesa-${VERSION%%+*}-${ENV_NAME}-${MODE}-arm64.apk"
   cp "build/app/outputs/flutter-apk/app-arm64-v8a-${MODE}.apk" "$ARM64_OUT"
+  if [[ "$MODE" == "release" ]]; then python3 scripts/check_play_requirements.py --direct "$ARM64_OUT"; fi
   echo "APK liviano (arm64): $ARM64_OUT ($(du -h "$ARM64_OUT" | cut -f1))"
 fi
 
 # Google Play solo acepta Android App Bundle (.aab) para apps nuevas
 if [[ "${BUILD_AAB:-0}" == "1" && "$MODE" == "release" ]]; then
-  flutter build appbundle --release --dart-define-from-file="$ENV_FILE" ${OBFUSCATE[@]+"${OBFUSCATE[@]}"} ${EXTRA_DEFINES[@]+"${EXTRA_DEFINES[@]}"}
+  flutter build appbundle --release --dart-define-from-file="$ENV_FILE" ${OBFUSCATE[@]+"${OBFUSCATE[@]}"} ${EXTRA_DEFINES[@]+"${EXTRA_DEFINES[@]}"} --dart-define=APP_CHANNEL=play
+  # El de la tienda no puede llevar el permiso de instalar apps
+  if grep -rqs REQUEST_INSTALL_PACKAGES build/app/intermediates/merged_manifests/release; then
+    echo "Error: el .aab de Google Play lleva REQUEST_INSTALL_PACKAGES." >&2
+    exit 1
+  fi
   AAB="$OUT_DIR/tunesa-${VERSION%%+*}-${ENV_NAME}-release.aab"
   cp build/app/outputs/bundle/release/app-release.aab "$AAB"
   echo "AAB para Google Play: $AAB"

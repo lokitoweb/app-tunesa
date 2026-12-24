@@ -2,6 +2,7 @@
 """Revisa un APK contra los requisitos técnicos de Google Play.
 
     python3 scripts/check_play_requirements.py build/dist/tunesa-...apk
+    python3 scripts/check_play_requirements.py --direct ...apk   # APK que se instala fuera de la tienda
 
 1. targetSdkVersion >= 36 (obligatorio desde el 31/08/2026 para apps nuevas y
    actualizaciones) — se lee con aapt2 del Android SDK.
@@ -82,7 +83,7 @@ def badging(apk):
     return subprocess.run([aapt2, "dump", "badging", apk], check=True, capture_output=True, text=True).stdout
 
 
-def check_manifest(apk):
+def check_manifest(apk, direct=False):
     out = badging(apk)
     if out is None:
         return []
@@ -101,6 +102,8 @@ def check_manifest(apk):
     print("Permisos:")
     for p in sorted(perms):
         print(f"  {p}")
+        if direct and p == "android.permission.REQUEST_INSTALL_PACKAGES":
+            continue  # el APK directo instala sus propias actualizaciones; el .aab va sin este permiso
         if p in RESTRICTED:
             errors.append(f"Permiso restringido por Google Play: {p} ({RESTRICTED[p]}).")
         elif p not in ALLOWED_PERMISSIONS:
@@ -153,11 +156,12 @@ def check_16k(apk):
 
 
 def main():
-    if len(sys.argv) != 2:
+    args = [a for a in sys.argv[1:] if a != "--direct"]
+    if len(args) != 1:
         print(__doc__)
         return 2
-    apk = sys.argv[1]
-    errors = check_manifest(apk) + check_16k(apk)
+    apk = args[0]
+    errors = check_manifest(apk, direct="--direct" in sys.argv) + check_16k(apk)
     if errors:
         print("\nNo cumple los requisitos de Google Play:")
         for e in errors:

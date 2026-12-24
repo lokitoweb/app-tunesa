@@ -3,6 +3,7 @@
 namespace App\Modules\Core\Controllers\Web;
 
 use App\Modules\Core\Controllers\Controller;
+use App\Modules\Core\Models\AppRelease;
 use App\Modules\Core\Models\CompanyConfiguration;
 use App\Modules\Core\Models\TenantSetting;
 use App\Modules\Core\Services\TenantContext;
@@ -36,9 +37,12 @@ class BrandingWebController extends Controller
             return redirect()->route('settings.integrations');
         }
 
-        $tenant = $this->tenantContext->getOrNull();
+        $tenant  = $this->tenantContext->getOrNull();
+        $release = AppRelease::latestRelease();
 
         return view('settings.branding', [
+            'release'   => $release,
+            'adoption'  => $release?->adoption($tenant),
             'tenant'    => $tenant,
             'isGlobal'  => $tenant === null,
             'row'       => TenantSetting::editableRowFor($tenant),

@@ -6,7 +6,7 @@
 @php
     // Pestaña a abrir: la pedida, o la del primer campo con error
     $fieldTabs = [
-        'app'           => ['api_base_url', 'min_supported_version', 'latest_version', 'force_update', 'update_url', 'selfie_required', 'face_detection_required', 'offline_mode_enabled', 'offline_max_hours', 'max_gps_accuracy_meters', 'self_password_change', 'privacy_policy'],
+        'app'           => ['api_base_url', 'min_supported_version', 'latest_version', 'force_update', 'update_url', 'update_deadline_hours', 'update_notes', 'selfie_required', 'face_detection_required', 'offline_mode_enabled', 'offline_max_hours', 'max_gps_accuracy_meters', 'self_password_change', 'privacy_policy'],
         'reglas'        => ['default_grace_minutes', 'lunch_minutes', 'lunch_paid', 'vacation_days_per_year', 'punch_requires_schedule', 'punch_time_limits', 'clock_in_early_minutes', 'break_end_early_minutes', 'clock_out_early_minutes', 'trip_work_days', 'trip_rest_days', 'default_geofence_radius', 'geofence_policy', 'mock_location_policy', 'max_time_drift_seconds', 'entry_reminder_minutes', 'entry_reminder_timing', 'exit_reminder_minutes', 'exit_reminder_timing'],
     ];
     // Campos que dependen de columnas nuevas de tenant_settings: solo se muestran si existen
@@ -387,7 +387,47 @@
                             <h2 class="h6 fw-bold mb-0 text-primary-emphasis">Control de versiones</h2>
                         </div>
                         <div class="card-body p-3 pt-1">
-                            <div class="row g-3">
+                            <div class="rounded-3 border p-3 mb-3" id="appReleaseStatus">
+                                @if($release)
+                                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                                        <div>
+                                            <span class="d-block fw-semibold"><i class="bi bi-check-circle-fill text-success me-1"></i>Versión {{ $release->version }} lista para descargar</span>
+                                            <span class="d-block small text-body-secondary">Publicada el {{ $release->published_at->timezone(tenant_timezone())->format('d/m/Y H:i') }}</span>
+                                        </div>
+                                        <a href="{{ route('app.download') }}" class="btn btn-sm btn-outline-secondary"><i class="bi bi-download me-1"></i>Descargar APK</a>
+                                    </div>
+                                    @if($adoption['total'] > 0)
+                                        @php $adoptionPct = (int) floor($adoption['updated'] * 100 / $adoption['total']); @endphp
+                                        <div class="progress mt-3" role="progressbar" aria-label="Colaboradores con la última versión" aria-valuenow="{{ $adoptionPct }}" aria-valuemin="0" aria-valuemax="100" style="height: 6px;">
+                                            <div class="progress-bar bg-success" style="width: {{ $adoptionPct }}%"></div>
+                                        </div>
+                                        <span class="d-block small text-body-secondary mt-1">{{ $adoption['updated'] }} de {{ $adoption['total'] }} colaboradores ya la tienen ({{ $adoptionPct }} %)</span>
+                                    @endif
+                                @else
+                                    <span class="small text-body-secondary"><i class="bi bi-hourglass-split me-1"></i>Aún no hay una versión descargada. La próxima que se compile aparecerá aquí sola.</span>
+                                @endif
+                            </div>
+                            <div class="row g-3 mb-3">
+                                <div class="col-12">
+                                    <label for="update_deadline_hours" class="form-label small fw-semibold text-secondary mb-1">¿Bloquear la app hasta que instalen la versión nueva?</label>
+                                    <select id="update_deadline_hours" name="update_deadline_hours" class="form-select @error('update_deadline_hours') is-invalid @enderror">
+                                        @php $deadline = (string) ($val('update_deadline_hours') ?? ''); $deadlines = \App\Modules\Core\Models\TenantSetting::UPDATE_DEADLINES; @endphp
+                                        @unless($isGlobal)
+                                            <option value="" @selected($deadline === '')>Heredar de la plataforma (actual: {{ $deadlines[$inh('update_deadline_hours')] ?? $deadlines[-1] }})</option>
+                                        @endunless
+                                        @foreach($deadlines as $hours => $label)
+                                            <option value="{{ $hours }}" @selected($deadline === (string) $hours || ($isGlobal && $deadline === '' && $hours === -1))>{{ $label }}</option>
+                                        @endforeach
+                                    </select>
+                                    <small class="text-secondary d-block mt-1">Mientras corre el plazo la app solo avisa. Al vencer, no se puede usar ni marcar hasta actualizar. Vale para Android instalado con el APK.</small>
+                                </div>
+                                <div class="col-12">
+                                    <label for="update_notes" class="form-label small fw-semibold text-secondary mb-1">Novedades (opcional)</label>
+                                    <textarea id="update_notes" name="update_notes" rows="3" maxlength="600" class="form-control @error('update_notes') is-invalid @enderror" placeholder="{{ $inh('update_notes') ?: 'Una novedad por línea' }}">{{ $val('update_notes') }}</textarea>
+                                    <small class="text-secondary d-block mt-1">Se muestran en la pantalla de actualizar.</small>
+                                </div>
+                            </div>
+                            <div class="row g-3 pt-3 border-top">
                                 <div class="col-sm-6">
                                     <label for="min_supported_version" class="form-label small fw-semibold text-secondary mb-1">Versión mínima soportada</label>
                                     <div class="modern-input-wrapper">
@@ -403,12 +443,12 @@
                                     </div>
                                 </div>
                                 <div class="col-12">
-                                    <label for="update_url" class="form-label small fw-semibold text-secondary mb-1">Enlace de descarga o Play Store</label>
+                                    <label for="update_url" class="form-label small fw-semibold text-secondary mb-1">Enlace de Google Play (opcional)</label>
                                     <div class="modern-input-wrapper">
                                         <span class="modern-input-icon"><i class="bi bi-box-arrow-up-right"></i></span>
                                         <input type="url" id="update_url" name="update_url" maxlength="500" value="{{ $val('update_url') }}" placeholder="{{ $inh('update_url') ?: 'https://play.google.com/store/apps/details?id=…' }}" class="modern-input-control @error('update_url') is-invalid @enderror">
                                     </div>
-                                    <small class="text-secondary d-block mt-1">El colaborador verá el botón "Actualizar" que abrirá este enlace directamente.</small>
+                                    <small class="text-secondary d-block mt-1">Complétalo cuando la app esté en Google Play. La app instalada con el APK se actualiza sola desde este servidor y no lo necesita.</small>
                                 </div>
                             </div>
                             <div class="mt-3 pt-3 border-top">

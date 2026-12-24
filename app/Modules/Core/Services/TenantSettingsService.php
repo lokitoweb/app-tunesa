@@ -184,6 +184,8 @@ class TenantSettingsService
             'latest_version'          => ['sometimes', 'nullable', 'string', 'max:40', self::SEMVER],
             'force_update'            => ['sometimes', 'nullable', 'boolean'],
             'update_url'              => ['sometimes', 'nullable', 'url:https', 'max:500'],
+            'update_deadline_hours'   => ['sometimes', 'nullable', 'integer', Rule::in(array_keys(TenantSetting::UPDATE_DEADLINES))],
+            'update_notes'            => ['sometimes', 'nullable', 'string', 'max:600'],
             'selfie_required'         => ['sometimes', 'nullable', 'boolean'],
             'face_detection_required' => ['sometimes', 'nullable', 'boolean'],
             'offline_mode_enabled'    => ['sometimes', 'nullable', 'boolean'],

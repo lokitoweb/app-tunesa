@@ -467,7 +467,7 @@ class _AccountSection extends ConsumerWidget {
 }
 
 /// Versión instalada de la app. Si el panel publicó una más nueva
-/// (`latest_version`), lo avisa y abre el enlace de descarga configurado.
+/// (`latest_version`), lo avisa y permite actualizar.
 class _AppVersionTile extends ConsumerWidget {
   const _AppVersionTile();
 
@@ -477,15 +477,14 @@ class _AppVersionTile extends ConsumerWidget {
     final mobile = ref.watch(appConfigProvider.select((s) => s.config.mobile));
     final outdated = ref.watch(updateLevelProvider) != UpdateLevel.none;
     final latest = mobile.latestVersion;
-    final url = mobile.updateUrl;
 
     return ListTile(
       key: const Key('account-version'),
       leading: const Icon(Icons.info_outline_rounded),
       title: const Text('Versión de la app'),
       subtitle: Text(outdated && latest != null ? '$version · disponible $latest' : version),
-      trailing: outdated && url != null
-          ? TextButton(onPressed: () => openUpdateLink(context, url), child: const Text('Actualizar'))
+      trailing: outdated && canUpdate(ref)
+          ? TextButton(onPressed: () => startUpdate(context, ref), child: const Text('Actualizar'))
           : null,
     );
   }

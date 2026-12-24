@@ -385,6 +385,8 @@ final class Labels
         'latest_version'          => 'Última versión de la app',
         'force_update'            => 'Obligar a actualizar la app',
         'update_url'              => 'Enlace para descargar la app',
+        'update_deadline_hours'   => 'Plazo para que la versión nueva sea obligatoria (h)',
+        'update_notes'            => 'Novedades de la versión de la app',
         'selfie_required'         => 'Selfie obligatoria al marcar',
         'face_detection_required' => 'Detección de rostro obligatoria',
         'offline_mode_enabled'    => 'Marcación sin conexión',

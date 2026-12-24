@@ -16,15 +16,20 @@ if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(FileInputStream(keystorePropertiesFile))
 }
 
-// Nombre bajo el ícono: APP_NAME de los --dart-define (scripts/build_apk.sh lo toma del kit de
-// marca, mobile/branding/<kit>/brand.json). Flutter los pasa a Gradle en base64 separados por coma.
-val appName: String = (project.findProperty("dart-defines") as String?)
+// Valor de un --dart-define. Flutter los pasa a Gradle en base64 separados por coma.
+fun dartDefine(name: String): String? = (project.findProperty("dart-defines") as String?)
     ?.split(",")
     ?.map { String(Base64.getDecoder().decode(it)) }
-    ?.firstOrNull { it.startsWith("APP_NAME=") }
+    ?.lastOrNull { it.startsWith("$name=") }
     ?.substringAfter("=")
     ?.takeIf { it.isNotBlank() }
-    ?: "ERP"
+
+// Nombre bajo el ícono: APP_NAME (scripts/build_apk.sh lo toma del kit de marca, mobile/branding/<kit>/brand.json)
+val appName: String = dartDefine("APP_NAME") ?: "ERP"
+
+// APP_CHANNEL=play (el .aab de Google Play): la app no instala APK por su cuenta, Google lo prohíbe.
+// En los demás casos se suma src/direct (permiso para instalar la actualización que descarga la app).
+val directInstall: Boolean = dartDefine("APP_CHANNEL") != "play"
 
 android {
     // Igual al applicationId (MainActivity vive en com.tunesa.mobile)
@@ -53,6 +58,11 @@ android {
         versionName = flutter.versionName
         manifestPlaceholders["appLabel"] = appName
         manifestPlaceholders["usesCleartextTraffic"] = "false"
+    }
+
+    if (directInstall) {
+        sourceSets.getByName("release").manifest.srcFile("src/direct/AndroidManifest.xml")
+        sourceSets.getByName("debug").manifest.srcFile("src/direct/AndroidManifest.xml")
     }
 
     signingConfigs {
@@ -101,6 +111,10 @@ android {
 
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
+    // FileProvider: entrega el APK descargado al instalador (AppUpdate.kt)
+    implementation("androidx.core:core:1.13.1")
+    // Actualización de Google Play (solo actúa si la app se instaló desde la tienda)
+    implementation("com.google.android.play:app-update:2.1.0")
 }
 
 kotlin {

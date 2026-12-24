@@ -61,7 +61,8 @@ Schedule::command('training:sync')->dailyAt('06:00')->withoutOverlapping()->onOn
 Schedule::command('birthdays:notify')->hourlyAt(5)->withoutOverlapping()->onOneServer();
 
 // App: la última compilación de producción en GitHub pasa a ser la "Última versión publicada" (aviso y push a las apps viejas)
-Schedule::command('app:sync-version')->everyTwoMinutes()->withoutOverlapping()->onOneServer();
+// En segundo plano: con versión nueva descarga los APK y no debe atrasar los recordatorios ni la cola
+Schedule::command('app:sync-version')->everyTwoMinutes()->withoutOverlapping(20)->onOneServer()->runInBackground();
 
 // Comunicados programados: salen en el minuto indicado
 Schedule::command('announcements:dispatch')->everyMinute()->withoutOverlapping()->onOneServer();

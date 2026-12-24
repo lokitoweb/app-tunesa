@@ -40,8 +40,7 @@ class NotifyAppUpdate implements ShouldQueue
             }
 
             // Obligatoria si la empresa exige actualizar y la mínima ya es esta versión
-            $required = $settings->force_update
-                && version_compare(TenantSetting::normalizeVersion($settings->min_supported_version ?: '0'), TenantSetting::normalizeVersion($this->version), '>=');
+            $required = version_compare(TenantSetting::normalizeVersion($settings->requiredVersion() ?? '0'), TenantSetting::normalizeVersion($this->version), '>=');
             $notification = new AppUpdateAvailable($this->version, $required);
 
             User::withoutGlobalScope(TenantScope::class)

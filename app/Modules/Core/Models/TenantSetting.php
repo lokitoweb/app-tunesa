@@ -36,6 +36,8 @@ class TenantSetting extends Model
         'latest_version'          => null,
         'force_update'            => false,
         'update_url'              => null,
+        // Horas tras publicarse en que una versión de Android pasa a ser obligatoria sola (-1 = nunca, 0 = al instante)
+        'update_deadline_hours'   => -1,
         'selfie_required'         => true,
         'face_detection_required' => false,
         'offline_mode_enabled'    => false,
@@ -97,11 +99,20 @@ class TenantSetting extends Model
     /** Recordatorios de entrada y salida: antes o después de la hora del turno */
     public const REMINDER_TIMINGS = ['before', 'after'];
 
+    /** Plazos para que una versión nueva de la app pase a ser obligatoria (horas; -1 = nunca) */
+    public const UPDATE_DEADLINES = [-1 => 'No, solo avisar', 0 => 'Sí, apenas se publica', 12 => 'Sí, a las 12 horas', 24 => 'Sí, a las 24 horas', 48 => 'Sí, a los 2 días', 72 => 'Sí, a los 3 días', 168 => 'Sí, a los 7 días'];
+
+    /**
+     * De dónde salió la app instalada (cabecera X-App-Channel). Solo la que se instala con el APK sigue las
+     * versiones de este servidor; las de tienda se actualizan cuando la tienda aprueba la suya.
+     */
+    public const STORE_CHANNELS = ['play', 'ios'];
+
     /** Columnas de configuración editables (NULL = heredar) */
     public const SETTING_FIELDS = [
         'trade_name', 'contact_email', 'contact_phone', 'website', 'address', 'login_email_domain', 'login_slide_seconds',
         'accent_color', 'navbar_color',
-        'api_base_url', 'min_supported_version', 'latest_version', 'force_update', 'update_url',
+        'api_base_url', 'min_supported_version', 'latest_version', 'force_update', 'update_url', 'update_deadline_hours', 'update_notes',
         'selfie_required', 'face_detection_required', 'offline_mode_enabled', 'offline_max_hours', 'max_gps_accuracy_meters',
         'default_grace_minutes', 'lunch_minutes', 'lunch_paid', 'vacation_days_per_year', 'punch_requires_schedule', 'default_geofence_radius',
         'punch_time_limits', 'clock_in_early_minutes', 'break_end_early_minutes', 'clock_out_early_minutes', 'trip_work_days', 'trip_rest_days',
@@ -148,7 +159,7 @@ class TenantSetting extends Model
         'trade_name', 'logo_path', 'logo_dark_path', 'favicon_path', 'splash_path', 'login_backgrounds', 'login_slide_seconds',
         'contact_email', 'contact_phone', 'website', 'address', 'login_email_domain',
         'primary_color', 'secondary_color', 'accent_color', 'navbar_color',
-        'api_base_url', 'min_supported_version', 'latest_version', 'force_update', 'update_url',
+        'api_base_url', 'min_supported_version', 'latest_version', 'force_update', 'update_url', 'update_deadline_hours', 'update_notes',
         'selfie_required', 'face_detection_required', 'offline_mode_enabled', 'offline_max_hours', 'max_gps_accuracy_meters',
         'default_grace_minutes', 'lunch_minutes', 'lunch_paid', 'vacation_days_per_year', 'punch_requires_schedule', 'default_geofence_radius',
         'punch_time_limits', 'clock_in_early_minutes', 'break_end_early_minutes', 'clock_out_early_minutes', 'trip_work_days', 'trip_rest_days',
@@ -166,6 +177,7 @@ class TenantSetting extends Model
 
     protected $casts = [
         'force_update'            => 'boolean',
+        'update_deadline_hours'   => 'integer',
         'selfie_required'         => 'boolean',
         'face_detection_required' => 'boolean',
         'offline_mode_enabled'    => 'boolean',
@@ -755,15 +767,25 @@ class TenantSetting extends Model
         return (bool) $this->selfie_required && ! $user?->hasPermission('attendance.mark_without_selfie');
     }
 
-    public function mobile(): array
+    /** @param ?string $channel de dónde salió la app (STORE_CHANNELS); null = instalada con el APK */
+    public function mobile(?string $channel = null): array
     {
+        $store   = in_array($channel, self::STORE_CHANNELS, true);
+        $release = $store ? null : AppRelease::latestRelease();
+        $minimum = $this->requiredVersion($channel);
+
         return [
             // Un túnel viejo guardado se reemplaza por APP_URL (ver PlatformUrl)
             'api_base_url'            => \App\Modules\Core\Support\PlatformUrl::apiBaseUrl($this->api_base_url),
-            'min_supported_version'   => $this->min_supported_version ?: self::DEFAULTS['min_supported_version'],
-            'latest_version'          => $this->latest_version ?: null,
-            'force_update'            => (bool) $this->force_update,
-            'update_url'              => $this->update_url ?: null,
+            'min_supported_version'   => $minimum ?? ($this->min_supported_version ?: self::DEFAULTS['min_supported_version']),
+            // La de la tienda la anuncia la propia tienda: puede tardar días en aprobar la que ya salió en APK
+            'latest_version'          => $store ? null : ($this->latest_version ?: null),
+            'force_update'            => $minimum !== null,
+            // Sin enlace propio: el de descarga de este servidor (las apps anteriores a la actualización integrada lo abren)
+            'update_url'              => $this->update_url ?: ($release ? route('app.download') : null),
+            'update_notes'            => $this->update_notes ?: null,
+            // Descarga e instalación dentro de la app (solo Android instalado con el APK)
+            'android_update'          => $release?->toApi(),
             'selfie_required'         => (bool) $this->selfie_required,
             'face_detection_required' => (bool) $this->face_detection_required,
             'offline_mode_enabled'    => (bool) $this->offline_mode_enabled,
@@ -825,7 +847,7 @@ class TenantSetting extends Model
     }
 
     /** Respuesta de GET /api/v1/app/config (sin secretos) */
-    public function toAppConfig(): array
+    public function toAppConfig(?string $channel = null): array
     {
         $tenant  = $this->resolvedTenant;
         $modules = ($tenant ? CompanyConfiguration::forTenantId($tenant->id) : new CompanyConfiguration())->toApi()['modules'];
@@ -838,7 +860,7 @@ class TenantSetting extends Model
             ] : null,
             'platform_name' => $tenant ? static::forTenantOrDefaults(null)->tradeName() : $this->tradeName(),
             'branding' => $this->branding(),
-            'mobile'   => $this->mobile(),
+            'mobile'   => $this->mobile($channel),
             'rules'    => $this->rules(),
             'contact'  => $this->contact(),
             'modules'  => $modules,
@@ -860,12 +882,33 @@ class TenantSetting extends Model
         return ltrim(explode('+', trim($version), 2)[0], 'vV');
     }
 
-    /** true si la versión instalada es menor que la mínima soportada */
-    public function isBelowMinimum(string $appVersion): bool
+    /**
+     * Versión mínima obligatoria, o null si nada obliga a actualizar. Es la mayor entre:
+     *  - la mínima escrita a mano, con «Obligar a actualizar» encendido (vale para todas las apps);
+     *  - la última publicada en este servidor cuyo plazo ya venció (solo Android instalado con el APK).
+     */
+    public function requiredVersion(?string $channel = null): ?string
     {
-        $min = $this->min_supported_version ?: self::DEFAULTS['min_supported_version'];
+        $versions = [];
+        if ($this->force_update) {
+            $versions[] = $this->min_supported_version ?: self::DEFAULTS['min_supported_version'];
+        }
 
-        return version_compare(self::normalizeVersion($appVersion), self::normalizeVersion($min), '<');
+        $hours = (int) ($this->update_deadline_hours ?? self::DEFAULTS['update_deadline_hours']);
+        if ($hours >= 0 && ! in_array($channel, self::STORE_CHANNELS, true) && ($release = AppRelease::latestRelease($hours))) {
+            $versions[] = $release->version;
+        }
+        usort($versions, fn (string $a, string $b) => version_compare(self::normalizeVersion($b), self::normalizeVersion($a)));
+
+        return $versions[0] ?? null;
+    }
+
+    /** true si con esta versión la app debe actualizarse para seguir */
+    public function mustUpdate(string $appVersion, ?string $channel = null): bool
+    {
+        $required = $this->requiredVersion($channel);
+
+        return $required !== null && version_compare(self::normalizeVersion($appVersion), self::normalizeVersion($required), '<');
     }
 
     // =========================================================================

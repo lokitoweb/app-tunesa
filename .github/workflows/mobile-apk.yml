@@ -2,6 +2,8 @@
 #
 # - En cada PR / push que toque mobile/: analiza, prueba y genera un APK de prueba.
 # - Manual (Actions → "App móvil: APK" → Run workflow): elige entorno y modo.
+# - Push a master con la llave de firma: publica el Release app-v<versión> con los APK y update.json; el servidor
+#   lo descarga solo (php artisan app:sync-version) y la app se actualiza desde ahí.
 # - Al publicar un tag v* (ej: v0.2.0) adjunta el APK release al GitHub Release.
 #
 # Firma de producción (opcional): secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD,
@@ -155,6 +157,34 @@ jobs:
           files: |
             mobile/build/dist/*.apk
             mobile/build/dist/*.aab
+
+      # Release que descarga el servidor: APK liviano (arm64), universal y update.json con sus huellas.
+      # Solo producción en master y firmado con la llave de la empresa (otra firma no se instala encima).
+      - name: Publicar la versión para los celulares
+        if: >-
+          github.ref == 'refs/heads/master' && env.ENV_NAME == 'prod' && env.BUILD_MODE == 'release'
+          && !inputs.api_base_url && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ ! -f android/key.properties ]; then
+            echo "::warning::Sin la llave de firma: esta compilación no se publica para los celulares."
+            exit 0
+          fi
+          BASE=$(sed -n 's/^version: *\([0-9]*\.[0-9]*\)\..*/\1/p' pubspec.yaml)
+          VERSION="$BASE.$APP_BUILD_NUMBER"
+          mkdir -p build/publish
+          cp build/dist/*-prod-release-arm64.apk "build/publish/app-$VERSION-arm64.apk"
+          cp build/dist/*-prod-release.apk "build/publish/app-$VERSION-universal.apk"
+          cd build/publish
+          jq -n --arg v "$VERSION" --argjson code "$((2000 + APP_BUILD_NUMBER))" \
+            --arg a "app-$VERSION-arm64.apk" --arg as "$(sha256sum "app-$VERSION-arm64.apk" | cut -d' ' -f1)" \
+            --arg u "app-$VERSION-universal.apk" --arg us "$(sha256sum "app-$VERSION-universal.apk" | cut -d' ' -f1)" \
+            '{version: $v, version_code: $code, files: {"arm64-v8a": {name: $a, sha256: $as}, universal: {name: $u, sha256: $us}}}' > update.json
+          cat update.json
+          gh release create "app-v$VERSION" ./*.apk update.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "App $VERSION" --notes "Versión de la app para Android." \
+            || gh release upload "app-v$VERSION" ./*.apk update.json --repo "$GITHUB_REPOSITORY" --clobber
 
       - name: Borrar llave de firma
         if: always()

@@ -55,6 +55,10 @@ class Env {
   /// coma, p. ej. la llave propia y la de Google Play). Vacía = no se revisa.
   static const String appCertSha256 = String.fromEnvironment('APP_CERT_SHA256');
 
+  /// De dónde se instala la app: `apk` (descarga directa, se actualiza desde el servidor) o `play`
+  /// (el .aab de Google Play, lo pasa scripts/build_apk.sh).
+  static const String appChannel = String.fromEnvironment('APP_CHANNEL', defaultValue: 'apk');
+
   static const Duration connectTimeout = Duration(seconds: 15);
   static const Duration receiveTimeout = Duration(seconds: 30);
   static const Duration gpsTimeout = Duration(seconds: 20);

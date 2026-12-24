@@ -483,6 +483,24 @@ el dominio final.
    Todo esto necesita minutos de Actions; el build de iOS (macOS) cuenta 10 veces.
 3. iOS: el `.ipa` usa el mismo `env/prod.json` (Run workflow con "Compilar iOS" marcado, o `flutter build ipa --dart-define-from-file=env/prod.json` en una Mac).
 
+**Actualización dentro de la app (Android)**. No hay que subir ni repartir nada:
+
+1. Cada push a `master` que toque `mobile/` compila el APK y, si está firmado con la llave de la empresa, lo publica
+   en un Release `app-v<versión>` de GitHub (liviano arm64, universal y `update.json` con sus huellas SHA-256).
+2. `php artisan app:sync-version` (cada 2 minutos) lo descarga a `storage/app/public/app-releases`, comprueba la huella
+   y recién entonces anuncia la versión. Guarda los archivos de las 3 últimas (unos 150 MB cada una).
+3. La app avisa, descarga con porcentaje, comprueba la huella y abre el instalador de Android.
+
+En **Marca y app › App móvil › Control de versiones** se elige si la versión nueva bloquea la app y tras cuántas horas, y
+se escriben las novedades. Enlace para compartir la última versión: `https://group-cyp.com/app/descargar`.
+Si falla una descarga lo dice `storage/logs/laravel.log` («App: no se pudo descargar») y se reintenta a los 10 minutos.
+Las apps anteriores a esta función abren ese enlace en el navegador: se instala a mano una última vez.
+
+**Google Play**: el `.aab` se compila con `APP_CHANNEL=play`, sin el permiso de instalar apps, y lo actualiza la propia
+tienda; el plazo obligatorio no le aplica (sí la «Versión mínima» con «Obligar a actualizar»). Al crear la app en Play
+Console sube **la misma llave de firma** del APK: si dejas que Google genere otra, los celulares que ya tienen el APK
+no podrán pasar a la versión de la tienda sin desinstalar.
+
 **Apps ya instaladas (sin reinstalar)**:
 
 - En el login: **"¿Otra empresa o servidor? Conectar"** → escribir `group-cyp.com` (o el código de la empresa).

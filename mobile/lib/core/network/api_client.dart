@@ -6,8 +6,8 @@ import 'api_exception.dart';
 
 /// Cliente HTTP único de la app.
 ///
-/// - Agrega `Authorization: Bearer`, `X-Tenant-Slug`, `X-App-Version` y
-///   `Accept: application/json`.
+/// - Agrega `Authorization: Bearer`, `X-Tenant-Slug`, `X-App-Version`,
+///   `X-App-Channel` (apk, play o ios) y `Accept: application/json`.
 /// - Convierte todo error de Dio en [ApiException] con mensaje en español.
 /// - Ante un 401 en una ruta autenticada avisa con [onUnauthorized] para
 ///   cerrar la sesión y volver al login.
@@ -22,6 +22,7 @@ class ApiClient {
     this.onNetworkResult,
     String? baseUrl,
     String? appVersion,
+    String? appChannel,
     Dio? dio,
   }) : _dio = dio ??
             Dio(BaseOptions(
@@ -32,6 +33,7 @@ class ApiClient {
               headers: {'Accept': 'application/json'},
             )) {
     if (appVersion != null) _dio.options.headers['X-App-Version'] = appVersion;
+    if (appChannel != null) _dio.options.headers['X-App-Channel'] = appChannel;
     _dio.interceptors.add(InterceptorsWrapper(
       onRequest: (options, handler) async {
         final token = await _storage.readToken();

@@ -1,11 +1,16 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../utils/semver.dart';
 import 'app_config.dart';
 import 'app_config_controller.dart';
+import 'env.dart';
 
 /// Versión instalada (`PackageInfo.version`); se inyecta en main().
 final appVersionProvider = Provider<String>((ref) => '0.0.0');
+
+/// De dónde salió esta app: `apk`, `play` o `ios` (cabecera X-App-Channel).
+final appChannelProvider = Provider<String>((ref) => defaultTargetPlatform == TargetPlatform.iOS ? 'ios' : Env.appChannel);
 
 enum UpdateLevel {
   /// Versión al día.

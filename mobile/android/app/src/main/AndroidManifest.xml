@@ -64,6 +64,16 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <!-- Entrega al instalador de Android el APK que descargó la app (AppUpdate.kt) -->
+        <provider
+            android:name=".UpdateFileProvider"
+            android:authorities="${applicationId}.updates"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/update_paths" />
+        </provider>
         <!-- Canal para los push que muestra el sistema con la app en segundo plano
              (la app lo crea al activar el push: PushService._channelId). -->
         <meta-data

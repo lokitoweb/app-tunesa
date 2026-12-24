@@ -1,10 +1,16 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../core/config/app_config.dart';
 import '../../../core/config/app_config_controller.dart';
 import '../../../core/config/version_gate.dart';
+import '../../../core/utils/semver.dart';
 import '../../../core/widgets/brand_logo.dart';
+import '../app_updater.dart';
+import 'update_panel.dart';
 
 /// Abre el enlace de descarga (tienda o APK) fuera de la app.
 Future<void> openUpdateLink(BuildContext context, String url) async {
@@ -20,6 +26,72 @@ Future<void> openUpdateLink(BuildContext context, String url) async {
   }
 }
 
+/// La versión que esta app puede descargar e instalar ella misma, si es más nueva que la instalada.
+final inAppUpdateProvider = Provider<AndroidUpdate?>((ref) {
+  final update = ref.watch(appConfigProvider.select((s) => s.config.mobile.androidUpdate));
+  if (update == null || ref.watch(appChannelProvider) != 'apk') return null;
+  return Semver.isLower(ref.watch(appVersionProvider), update.version) ? update : null;
+});
+
+/// ¿Hay forma de actualizar desde aquí? (dentro de la app, por Google Play o con un enlace)
+bool canUpdate(WidgetRef ref) =>
+    ref.watch(inAppUpdateProvider) != null ||
+    ref.watch(appChannelProvider) == 'play' ||
+    ref.watch(appConfigProvider.select((s) => s.config.mobile.updateUrl)) != null;
+
+/// Botón «Actualizar» del aviso y de Mi perfil.
+Future<void> startUpdate(BuildContext context, WidgetRef ref) async {
+  final update = ref.read(inAppUpdateProvider);
+  if (update != null) {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      useRootNavigator: true,
+      showDragHandle: true,
+      builder: (_) => SafeArea(
+        child: SingleChildScrollView(padding: const EdgeInsets.fromLTRB(24, 8, 24, 24), child: UpdatePanel(update: update)),
+      ),
+    );
+    return;
+  }
+  await _updateFromStore(context, ref);
+}
+
+/// Google Play (con su propia pantalla de avance) o, si no se puede, el enlace del panel.
+Future<void> _updateFromStore(BuildContext context, WidgetRef ref) async {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final url = ref.read(appConfigProvider).config.mobile.updateUrl;
+  if (ref.read(appChannelProvider) == 'play') {
+    if (await ref.read(updatePlatformProvider).playUpdate()) return;
+    if (url == null) {
+      messenger?.showSnackBar(const SnackBar(content: Text('Google Play todavía no tiene la nueva versión. Inténtalo más tarde.')));
+      return;
+    }
+  }
+  if (url != null && context.mounted) await openUpdateLink(context, url);
+}
+
+/// App instalada desde Google Play: al abrirla pregunta a la tienda si hay una
+/// versión más nueva y, si la hay, muestra la pantalla de actualización de Google.
+class PlayUpdateListener extends ConsumerStatefulWidget {
+  const PlayUpdateListener({super.key});
+
+  @override
+  ConsumerState<PlayUpdateListener> createState() => _PlayUpdateListenerState();
+}
+
+class _PlayUpdateListenerState extends ConsumerState<PlayUpdateListener> {
+  @override
+  void initState() {
+    super.initState();
+    if (ref.read(appChannelProvider) == 'play') unawaited(ref.read(updatePlatformProvider).playUpdate());
+  }
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.shrink();
+}
+
 /// Pantalla bloqueante: la versión instalada ya no está soportada
 /// (`force_update` o un 426 APP_UPDATE_REQUIRED). No hay forma de seguir.
 class UpdateScreen extends ConsumerStatefulWidget {
@@ -32,6 +104,15 @@ class UpdateScreen extends ConsumerStatefulWidget {
 class _UpdateScreenState extends ConsumerState<UpdateScreen> {
   bool _checking = false;
 
+  @override
+  void initState() {
+    super.initState();
+    // Un 426 puede llegar antes que la configuración con los datos de la descarga
+    Future.microtask(() {
+      if (mounted) ref.read(appConfigProvider.notifier).refresh();
+    });
+  }
+
   /// Por si la empresa bajó la versión mínima: se vuelve a consultar.
   Future<void> _retry() async {
     setState(() => _checking = true);
@@ -43,11 +124,10 @@ class _UpdateScreenState extends ConsumerState<UpdateScreen> {
   @override
   Widget build(BuildContext context) {
     final config = ref.watch(appConfigProvider.select((s) => s.config));
-    final server = ref.watch(serverUpdateRequiredProvider);
-    final current = ref.watch(appVersionProvider);
-    final minVersion = server?.minSupportedVersion ?? config.mobile.minSupportedVersion;
-    final latest = server?.latestVersion ?? config.mobile.latestVersion;
+    final update = ref.watch(inAppUpdateProvider);
+    final busy = ref.watch(appUpdaterProvider.select((s) => s.busy));
     final contact = config.contact;
+    final help = [?contact.phone, ?contact.email].join(' · ');
     final theme = Theme.of(context);
 
     return PopScope(
@@ -57,53 +137,69 @@ class _UpdateScreenState extends ConsumerState<UpdateScreen> {
           child: Center(
             child: SingleChildScrollView(
               padding: const EdgeInsets.all(24),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                const BrandLogo(height: 72),
-                const SizedBox(height: 24),
-                Icon(Icons.system_update_rounded, size: 48, color: theme.colorScheme.primary),
-                const SizedBox(height: 12),
-                Text('Actualiza la app', textAlign: TextAlign.center, style: theme.textTheme.headlineSmall),
-                const SizedBox(height: 8),
-                Text(
-                  'Tu versión ($current) ya no es compatible'
-                  '${minVersion != null ? '; se necesita la $minVersion o superior' : ''}. '
-                  'Instala la versión ${latest ?? 'más reciente'} desde la tienda o el enlace que te dio RRHH.',
-                  textAlign: TextAlign.center,
-                ),
-                if (!contact.isEmpty) ...[
-                  const SizedBox(height: 24),
-                  Card(
-                    child: Column(children: [
-                      ListTile(title: Text('¿Necesitas ayuda? ${config.displayName}')),
-                      if (contact.email != null)
-                        ListTile(leading: const Icon(Icons.mail_outline), title: SelectableText(contact.email!)),
-                      if (contact.phone != null)
-                        ListTile(leading: const Icon(Icons.phone_outlined), title: SelectableText(contact.phone!)),
-                      if (contact.website != null)
-                        ListTile(leading: const Icon(Icons.language), title: SelectableText(contact.website!)),
-                    ]),
-                  ),
-                ],
-                if (config.mobile.updateUrl != null) ...[
-                  const SizedBox(height: 24),
-                  FilledButton.icon(
-                    onPressed: () => openUpdateLink(context, config.mobile.updateUrl!),
-                    icon: const Icon(Icons.download_rounded),
-                    label: Text(latest == null ? 'Descargar la nueva versión' : 'Descargar la versión $latest'),
-                  ),
-                ],
-                const SizedBox(height: 24),
-                OutlinedButton.icon(
-                  onPressed: _checking ? null : _retry,
-                  icon: const Icon(Icons.refresh),
-                  label: const Text('Ya actualicé, reintentar'),
-                ),
-              ]),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 440),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  const BrandLogo(height: 56),
+                  const SizedBox(height: 32),
+                  if (update != null) UpdatePanel(update: update, required: true) else _StoreUpdate(onUpdate: () => _updateFromStore(context, ref)),
+                  if (!busy) ...[
+                    const SizedBox(height: 8),
+                    TextButton(onPressed: _checking ? null : _retry, child: const Text('Ya actualicé, volver a revisar')),
+                  ],
+                  if (help.isNotEmpty) ...[
+                    const SizedBox(height: 16),
+                    SelectableText(
+                      '¿Necesitas ayuda? $help',
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                    ),
+                  ],
+                ]),
+              ),
             ),
           ),
         ),
       ),
     );
+  }
+}
+
+/// Actualización obligatoria sin descarga propia: Google Play, iPhone o un enlace del panel.
+class _StoreUpdate extends ConsumerWidget {
+  const _StoreUpdate({required this.onUpdate});
+
+  final VoidCallback onUpdate;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final possible = canUpdate(ref);
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Icon(Icons.system_update_rounded, size: 72, color: scheme.primary),
+      const SizedBox(height: 20),
+      Text('Actualiza para continuar',
+          textAlign: TextAlign.center, style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800)),
+      const SizedBox(height: 8),
+      Text(
+        possible
+            ? 'Tu versión (${ref.watch(appVersionProvider)}) ya no es compatible. Instala la nueva para seguir.'
+            : 'Tu versión (${ref.watch(appVersionProvider)}) ya no es compatible. Pide la nueva a RR. HH.',
+        textAlign: TextAlign.center,
+        style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+      ),
+      if (possible) ...[
+        const SizedBox(height: 28),
+        FilledButton.icon(
+          style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(54)),
+          onPressed: onUpdate,
+          icon: const Icon(Icons.download_rounded),
+          label: const Text('Actualizar'),
+        ),
+      ],
+    ]);
   }
 }
 
@@ -118,7 +214,6 @@ class UpdateBanner extends ConsumerWidget {
     if (level != UpdateLevel.optional || dismissed) return const SizedBox.shrink();
 
     final latest = ref.watch(appConfigProvider.select((s) => s.config.mobile.latestVersion));
-    final updateUrl = ref.watch(appConfigProvider.select((s) => s.config.mobile.updateUrl));
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final dark = theme.brightness == Brightness.dark;
@@ -154,7 +249,7 @@ class UpdateBanner extends ConsumerWidget {
               ),
             ]),
           ),
-          if (updateUrl != null) ...[
+          if (canUpdate(ref)) ...[
             const SizedBox(width: 8),
             FilledButton(
               style: FilledButton.styleFrom(
@@ -162,7 +257,7 @@ class UpdateBanner extends ConsumerWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 14),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
               ),
-              onPressed: () => openUpdateLink(context, updateUrl),
+              onPressed: () => startUpdate(context, ref),
               child: const Text('Actualizar'),
             ),
           ],
