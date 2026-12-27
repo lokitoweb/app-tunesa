@@ -5,6 +5,7 @@ namespace App\Modules\Finance\Models;
 use App\Modules\Core\Models\Concerns\BelongsToTenant;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Carbon;
 
 /** Cuota mensual de un costo fijo; las cuotas de un mismo registro comparten batch (nlote) */
 class FixedCost extends Model
@@ -17,7 +18,7 @@ class FixedCost extends Model
     protected $fillable = [
         'tenant_id', 'supplier_id', 'period', 'classification', 'supplier_name', 'bank', 'account_number', 'detail', 'date',
         'amount', 'currency', 'installment', 'frequency', 'batch', 'detraction_amount', 'detraction_percent',
-        'detraction_number', 'is_active', 'paid_at', 'operation_number', 'company_bank_account_id',
+        'detraction_number', 'is_active', 'paid_at', 'operation_number', 'company_bank_account_id', 'branch_id',
     ];
 
     protected $casts = [
@@ -27,6 +28,47 @@ class FixedCost extends Model
         'detraction_amount' => 'decimal:2',
         'is_active'         => 'boolean',
     ];
+
+    /** Clasificación de la lista escrita de cualquier forma («Seguros-SOAT», «préstamos»), o null */
+    public static function classification(?string $value): ?string
+    {
+        $key = fn (?string $v) => \App\Modules\Finance\Services\PettyCashImport::key($v);
+
+        return collect(self::CLASSIFICATIONS)->first(fn (string $c) => $key($c) === $key($value));
+    }
+
+    /**
+     * Vencimientos mensuales desde la primera fecha. El día 31 vence el último día de los meses cortos y vuelve al 31.
+     *
+     * @return list<string>
+     */
+    public static function dueDates(string $first, int $installments, ?int $day = null): array
+    {
+        $first = Carbon::parse($first);
+        $day ??= $first->day;
+
+        return array_map(function (int $i) use ($first, $day) {
+            $month = $first->copy()->startOfMonth()->addMonths($i);
+
+            return $month->day(min($day, $month->daysInMonth))->toDateString();
+        }, range(0, $installments - 1));
+    }
+
+    /** Genera las cuotas de un costo en un lote nuevo (llamar dentro de una transacción) */
+    public static function issue(array $data, array $dates): int
+    {
+        $batch = (int) static::lockForUpdate()->max('batch') + 1;
+        foreach ($dates as $i => $date) {
+            static::create(['date' => $date, 'period' => substr($date, 0, 7), 'installment' => $i + 1, 'frequency' => 30, 'batch' => $batch, 'is_active' => true] + $data);
+        }
+
+        return $batch;
+    }
+
+    public function branch(): BelongsTo
+    {
+        return $this->belongsTo(\App\Modules\Core\Models\Branch::class);
+    }
 
     public function supplier(): BelongsTo
     {

@@ -13,6 +13,7 @@ use App\Modules\Finance\Models\PettyCashConcept;
 use App\Modules\Finance\Models\PettyCashExpense;
 use App\Modules\Finance\Models\Signatory;
 use App\Modules\Finance\Models\Supplier;
+use App\Modules\Finance\Models\Vehicle;
 use App\Modules\Finance\Services\PaymentNotices;
 use App\Modules\Finance\Services\PettyCashImport;
 use Illuminate\Support\Facades\Validator;
@@ -55,12 +56,13 @@ class PettyCashWebController extends Controller
         $companies = $this->companies($request);
 
         return Inertia::render('Finance/Pages/PettyCash/Index', [
-            'expenses'   => $query()->with(['branch:id,name', 'responsible:id,first_name,last_name', 'billedTenant:id,company_name', 'creator:id,first_name,last_name', 'authorizer:id,first_name,last_name'])
+            'expenses'   => $query()->with(['vehicle:id,plate', 'branch:id,name', 'responsible:id,first_name,last_name', 'billedTenant:id,company_name', 'creator:id,first_name,last_name', 'authorizer:id,first_name,last_name'])
                 ->orderByDesc('date')->orderByDesc('receipt_number')->paginate(50)->withQueryString()
                 ->through(fn (PettyCashExpense $e) => [
                     ...$e->only(['id', 'receipt_number', 'description', 'category', 'beneficiary', 'document_type', 'document_number', 'ruc', 'cash_box',
                         'branch_id', 'movement', 'expense_type', 'payment_method', 'beneficiary_type', 'employee_id', 'authorized_by_id', 'currency',
-                        'responsible_id', 'responsible_name', 'billed_tenant_id', 'review_status']),
+                        'responsible_id', 'responsible_name', 'billed_tenant_id', 'review_status', 'vehicle_id']),
+                    'plate' => $e->vehicle?->plate,
                     'responsible' => $e->responsible?->full_name ?? $e->responsible_name, 'billed_company' => $e->billedTenant?->company_name,
                     'branch' => $e->branch?->name, 'created_by_name' => $e->creator?->full_name, 'authorized_by_name' => $e->authorizer?->full_name,
                     'amount' => (float) $e->amount, 'date' => $e->date->toDateString(), 'date_label' => $e->date->format('d/m/Y'),
@@ -72,16 +74,18 @@ class PettyCashWebController extends Controller
             // Importado que espera a su responsable: se ve, pero no suma
             'pending'    => (float) $query()->where('review_status', 'pending')->sum('amount'),
             'by_box'     => $query()->counted()->where('movement', 'EGRESO')->where('currency', 'PEN')->toBase()->selectRaw('cash_box, sum(amount) as total')->groupBy('cash_box')->pluck('total', 'cash_box'),
-            // Saldo disponible de cada agencia y moneda, con todo lo registrado (ingresos − egresos)
-            'balances'   => PettyCashExpense::counted()->whereNotNull('branch_id')->toBase()
+            // Saldo de cada agencia y moneda, con todo lo registrado (ingresos − egresos). Lo anterior a que la agencia
+            // fuera obligatoria va aparte como «Sin agencia»: así la suma de los saldos cuadra con los movimientos
+            'balances'   => PettyCashExpense::counted()->toBase()
                 ->selectRaw('branch_id, currency, ' . PettyCashExpense::balanceSql() . ' as balance')->groupBy('branch_id', 'currency')->get()
-                ->map(fn ($b) => ['branch' => $branches->firstWhere('id', $b->branch_id)?->name, 'currency' => $b->currency, 'balance' => round((float) $b->balance, 2)])->values(),
+                ->map(fn ($b) => ['branch' => $b->branch_id ? $branches->firstWhere('id', $b->branch_id)?->name : 'Sin agencia', 'currency' => $b->currency, 'balance' => round((float) $b->balance, 2)])->values(),
             'filters'    => ['month' => $month, 'box' => $box, 'branch' => $branchId],
             'options'    => ['document_types' => PettyCashExpense::DOCUMENT_TYPES, 'cash_boxes' => PettyCashExpense::CASH_BOXES, 'no_support' => PettyCashExpense::NO_SUPPORT,
                 'movements' => PettyCashExpense::MOVEMENTS, 'expense_types' => PettyCashExpense::EXPENSE_TYPES, 'payment_methods' => PettyCashExpense::PAYMENT_METHODS,
                 'beneficiary_types' => PettyCashExpense::BENEFICIARY_TYPES, 'currencies' => \App\Modules\Finance\Models\Requisition::CURRENCIES],
             'categories' => PettyCashConcept::orderBy('name')->pluck('name'),
             'branches'   => $branches,
+            'vehicles'   => Vehicle::orderBy('plate')->get(['id', 'plate']),
             // Agencia por defecto: la del usuario
             'my_branch'  => $myBranch,
             // Agencia propuesta al importar: la del último movimiento registrado; se cambia en la pantalla
@@ -210,6 +214,8 @@ class PettyCashWebController extends Controller
         $companies = $this->companies($request)->pluck('company_name', 'id');
         $people = User::whereIn('id', array_filter(array_column($rows, 'responsible_id')))->get(['id', 'first_name', 'last_name'])->pluck('full_name', 'id');
 
+        $plates = Vehicle::whereIn('id', array_filter(array_column($rows, 'vehicle_id')))->pluck('plate', 'id');
+
         return response()->json([
             // Nombres y conceptos que el sistema no reconoce: se eligen en la pantalla una sola vez
             'unmatched' => $unmatched,
@@ -219,6 +225,7 @@ class PettyCashWebController extends Controller
             'invalid' => count($invalid),
             'errors'  => array_values(array_slice($invalid, 0, 50)),
             'rows'    => array_map(fn ($line, $r) => [
+                'plate' => $plates[$r['vehicle_id']] ?? null,
                 'line' => $line, 'date' => $r['date'], 'document' => trim("{$r['document_type']} {$r['document_number']}"), 'ruc' => $r['ruc'],
                 'payment_method' => $r['payment_method'], 'expense_type' => $r['expense_type'], 'error' => $invalid[$line] ?? null,
                 'responsible' => $people[$r['responsible_id']] ?? $r['responsible_name'], 'billed_company' => $companies[$r['billed_tenant_id']] ?? null,
@@ -329,7 +336,12 @@ class PettyCashWebController extends Controller
 
         $types = PettyCashConcept::whereNotNull('expense_type')->pluck('expense_type', 'name')->all();
         $pending = [];
+        // Placa del Excel escrita con o sin guion o espacio (TG 545, TG-545)
+        $plates = array_filter(array_column($rows, 'plate')) ? Vehicle::get(['id', 'plate'])->mapWithKeys(fn (Vehicle $v) => [Vehicle::plateKey($v->plate) => $v->id])->all() : [];
         foreach ($rows as $line => &$row) {
+            $plate = $row['plate'];
+            $row['vehicle_id'] = $plates[Vehicle::plateKey($plate)] ?? null;
+            unset($row['plate']);
             $row['category'] = filled($row['category']) ? PettyCashConcept::normalize($row['category']) : null;
             $concept = $row['category'];
             if ($concept && ! $row['expense_type']) {
@@ -353,6 +365,7 @@ class PettyCashWebController extends Controller
                 $company !== null && ! $row['billed_tenant_id'] => "la empresa «{$company}» no está entre tus empresas.",
                 $name && ! array_key_exists($name, $responsible) => "elige a qué colaborador corresponde «{$name}».",
                 $concept && ! $row['expense_type']               => "elige el tipo de gasto de «{$concept}».",
+                $plate && ! $row['vehicle_id']                    => "la placa «{$plate}» no está registrada en Vehículos.",
                 default                                          => null,
             };
         }
@@ -431,6 +444,7 @@ class PettyCashWebController extends Controller
             'responsible_id'   => ['nullable', Rule::exists('users', 'id')->where('tenant_id', current_tenant_id_or_null())],
             // Al editar se respeta la que ya tenía, aunque quien edita no tenga acceso a esa empresa
             'billed_tenant_id' => ['nullable', Rule::in($this->companies($request)->pluck('id')->push($current?->billed_tenant_id)->filter()->all())],
+            'vehicle_id'       => ['nullable', Rule::exists('vehicles', 'id')->where('tenant_id', current_tenant_id_or_null())->whereNull('deleted_at')],
             'authorized_by_id' => ['nullable', Rule::exists('signatories', 'user_id')->where('tenant_id', current_tenant_id_or_null())->where('is_active', true)->where('can_authorize', true)],
         ]), $messages + [
             'document_number.required' => 'Con sustento, indica el número del comprobante.',
@@ -438,7 +452,7 @@ class PettyCashWebController extends Controller
             'employee_id.required'     => 'Elige al colaborador.',
         ], $names + ['branch_id' => 'la agencia', 'movement' => 'el movimiento', 'expense_type' => 'el tipo de gasto', 'category' => 'el concepto',
             'payment_method' => 'el medio de pago', 'currency' => 'la moneda', 'document_number' => 'el número de comprobante', 'ruc' => 'el DNI o RUC',
-            'employee_id' => 'el colaborador', 'authorized_by_id' => 'quién autoriza', 'responsible_id' => 'el responsable', 'billed_tenant_id' => 'la empresa facturada']);
+            'employee_id' => 'el colaborador', 'authorized_by_id' => 'quién autoriza', 'responsible_id' => 'el responsable', 'billed_tenant_id' => 'la empresa facturada', 'vehicle_id' => 'la placa']);
 
         if ($noSupport) {
             $data['document_number'] = null;

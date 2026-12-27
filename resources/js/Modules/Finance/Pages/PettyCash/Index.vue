@@ -28,6 +28,7 @@ const props = defineProps({
     departments: { type: Array, default: () => [] },
     my_department: { type: Number, default: null },
     pending: { type: Number, default: 0 },
+    vehicles: { type: Array, default: () => [] },
 });
 const page = usePage();
 
@@ -41,7 +42,7 @@ const fileInput = ref(null);
 const blank = () => ({
     id: null, date: today, description: '', category: '', beneficiary: '', document_type: 'BOLETA', document_number: '', ruc: '', amount: '', cash_box: props.filters.box || 'CAJA EFECTIVO', voucher: null,
     branch_id: props.filters.branch || props.my_branch || '', movement: 'EGRESO', expense_type: '', payment_method: 'EFECTIVO', beneficiary_type: 'TERCERO', employee_id: '', authorized_by_id: '', currency: 'PEN',
-    responsible_id: '', billed_tenant_id: props.tenant_id || '',
+    responsible_id: '', billed_tenant_id: props.tenant_id || '', vehicle_id: '',
 });
 const form = useForm(blank());
 // ¿Tiene sustento? No = SIN COMPROBANTE (sin número); Sí = tipo y número obligatorios
@@ -195,6 +196,10 @@ async function destroy(e) {
                     <option v-for="b in branches" :key="b.id" :value="b.id">{{ b.name }}</option>
                 </select>
                 <div class="ms-auto d-flex flex-wrap justify-content-end gap-3">
+                <div class="text-end">
+                    <div class="dash-kpi-label">Requerimientos ingresados</div>
+                    <div class="cell-amount fs-5">{{ expenses.total }}</div>
+                </div>
                 <div v-if="pending" class="text-end">
                     <div class="dash-kpi-label">Por autorizar</div>
                     <Link href="/petty-cash-approvals?status=pending" class="cell-amount fs-5 text-warning-emphasis" title="Importado que espera a su responsable: aún no suma">{{ money(pending) }}</Link>
@@ -210,7 +215,7 @@ async function destroy(e) {
                 </div>
             </div>
             <div v-if="balances.length" class="surface-foot justify-content-start gap-2 flex-wrap">
-                <span class="small fw-semibold">Saldo por agencia:</span>
+                <span class="small fw-semibold" title="Ingresos menos egresos de todos los meses">Saldo por agencia (todos los meses):</span>
                 <span v-for="b in balances" :key="`${b.branch}-${b.currency}`" class="status-pill" :class="b.balance < 0 ? 'tone-rose' : 'tone-emerald'">{{ b.branch }} · {{ money(b.balance, b.currency) }}</span>
             </div>
             <div v-if="Object.keys(by_box).length > 1" class="surface-foot justify-content-start gap-2">
@@ -231,7 +236,7 @@ async function destroy(e) {
                                         <div class="min-w-0">
                                             <div class="cell-title fw-medium text-truncate">{{ e.description }}</div>
                                             <div class="cell-sub text-truncate">{{ e.category || '—' }}<span v-if="e.expense_type"> · {{ e.expense_type }}</span><span v-if="e.beneficiary"> · {{ e.beneficiary }}</span> · {{ e.cash_box }}</div>
-                                            <div class="cell-sub text-truncate"><span v-if="e.branch"><i class="bi bi-shop me-1"></i>{{ e.branch }}</span><span v-if="e.payment_method"> · {{ e.payment_method }}</span><span v-if="e.responsible"> · Responsable {{ e.responsible }}</span><span v-if="e.authorized_by_name"> · Autoriza {{ e.authorized_by_name }}</span></div>
+                                            <div class="cell-sub text-truncate"><span v-if="e.branch"><i class="bi bi-shop me-1"></i>{{ e.branch }}</span><span v-if="e.plate"> · Placa {{ e.plate }}</span><span v-if="e.payment_method"> · {{ e.payment_method }}</span><span v-if="e.responsible"> · Responsable {{ e.responsible }}</span><span v-if="e.authorized_by_name"> · Autoriza {{ e.authorized_by_name }}</span></div>
                                         </div>
                                     </td>
                                     <td data-label="Comprobante" class="small">{{ e.document_type }} {{ e.document_number }}<div v-if="e.ruc" class="cell-sub font-monospace">{{ e.ruc }}</div><div v-if="e.billed_company" class="cell-sub">A nombre de {{ e.billed_company }}</div></td>
@@ -333,7 +338,7 @@ async function destroy(e) {
                                             <tr v-for="r in preview.rows" :key="r.line" :class="{ 'is-overdue': !r.ok }">
                                                 <td>{{ r.line }}</td><td class="text-nowrap">{{ String(r.date || '').includes('-') ? String(r.date).slice(0, 10).split('-').reverse().join('/') : r.date }}</td><td class="text-nowrap">{{ r.document }}</td>
                                                 <td>{{ r.beneficiary || r.ruc || '—' }}</td><td>{{ r.description }}<div v-if="r.error" class="text-danger">{{ r.error }}</div></td>
-                                                <td>{{ r.expense_type || '—' }}<div class="cell-sub">{{ r.category }}</div></td><td>{{ r.payment_method }}</td><td>{{ r.responsible || '—' }}</td><td>{{ r.billed_company || '—' }}</td><td class="text-end">{{ r.amount === null ? '—' : money(r.amount) }}</td>
+                                                <td>{{ r.expense_type || '—' }}<div class="cell-sub">{{ r.category }}<span v-if="r.plate"> · Placa {{ r.plate }}</span></div></td><td>{{ r.payment_method }}</td><td>{{ r.responsible || '—' }}</td><td>{{ r.billed_company || '—' }}</td><td class="text-end">{{ r.amount === null ? '—' : money(r.amount) }}</td>
                                             </tr>
                                         </tbody>
                                     </table>
@@ -476,6 +481,14 @@ async function destroy(e) {
                                     <option v-for="c in formCompanies" :key="c.id" :value="c.id">{{ c.name }}</option>
                                 </select>
                                 <div class="invalid-feedback">{{ form.errors.billed_tenant_id }}</div>
+                            </div>
+                            <div v-if="vehicles.length" class="col-sm-6">
+                                <label class="form-label" for="pc-plate">Placa</label>
+                                <select id="pc-plate" v-model="form.vehicle_id" class="form-select" :class="{ 'is-invalid': form.errors.vehicle_id }">
+                                    <option value="">— No es de un vehículo —</option>
+                                    <option v-for="v in vehicles" :key="v.id" :value="v.id">{{ v.plate }}</option>
+                                </select>
+                                <div class="invalid-feedback">{{ form.errors.vehicle_id }}</div>
                             </div>
                             <div class="col-12">
                                 <label class="form-label" for="pc-auth">Autorizado por</label>

@@ -3,18 +3,25 @@
 namespace App\Modules\Finance\Controllers\Web;
 
 use App\Modules\Core\Controllers\Controller;
+use App\Modules\Core\Middleware\SetWebTenant;
+use App\Modules\Core\Models\Branch;
+use App\Modules\Core\Models\Tenant;
 use App\Modules\Core\Services\AuditLogger;
 use App\Modules\Finance\Models\CompanyBankAccount;
 use App\Modules\Finance\Models\FixedCost;
 use App\Modules\Finance\Models\Requisition;
 use App\Modules\Finance\Models\Supplier;
+use App\Modules\Finance\Services\FixedCostImport;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 /**
  * Costos fijos (Frmcostos del ERP de escritorio): arrendamientos, leasing,
@@ -38,11 +45,11 @@ class FixedCostWebController extends Controller
         $query = fn () => FixedCost::whereBetween('date', [$start->toDateString(), $start->copy()->endOfMonth()->toDateTimeString()]) // fin del día: SQLite guarda la fecha con hora
             ->when($class, fn ($q) => $q->where('classification', $class));
 
-        $rows = $query()->with(['companyAccount:id,bank,account_number,currency,alias', 'payment:id,fixed_cost_id,code,series,number,stage'])->orderBy('date')->orderBy('id')->get();
+        $rows = $query()->with(['branch:id,name', 'companyAccount:id,bank,account_number,currency,alias', 'payment:id,fixed_cost_id,code,series,number,stage'])->orderBy('date')->orderBy('id')->get();
         if ($request->boolean('export')) {
             $path = tempnam(sys_get_temp_dir(), 'cf') . '.xlsx';
-            \App\Modules\Core\Support\SpreadsheetRows::export($path, "Costos fijos {$month}", ['Fecha', 'Clasificación', 'A quién se paga', 'Detalle', 'Cuota', 'Moneda', 'Monto', 'Estado', 'Pagado el', 'Cuenta de origen', 'N.º operación'],
-                $rows->map(fn (FixedCost $c) => [$c->date->format('d/m/Y'), $c->classification, $c->supplier_name, $c->detail, $c->installment, $c->currency, (float) $c->amount,
+            \App\Modules\Core\Support\SpreadsheetRows::export($path, "Costos fijos {$month}", ['Fecha', 'Agencia', 'Clasificación', 'A quién se paga', 'Detalle', 'Cuota', 'Moneda', 'Monto', 'Estado', 'Pagado el', 'Cuenta de origen', 'N.º operación'],
+                $rows->map(fn (FixedCost $c) => [$c->date->format('d/m/Y'), $c->branch?->name, $c->classification, $c->supplier_name, $c->detail, $c->installment, $c->currency, (float) $c->amount,
                     ! $c->is_active ? 'Anulada' : ($c->paid_at ? 'Pagada' : 'Pendiente'), $c->paid_at?->format('d/m/Y'), $c->companyAccount?->label(), $c->operation_number]));
 
             return response()->download($path, "costos-fijos-{$month}.xlsx")->deleteFileAfterSend();
@@ -57,6 +64,7 @@ class FixedCostWebController extends Controller
                 ...$c->only(['id', 'supplier_id', 'classification', 'supplier_name', 'bank', 'account_number', 'detail', 'currency', 'installment', 'batch', 'is_active', 'operation_number']),
                 'payment'  => $c->payment ? ['id' => $c->payment->id, 'code' => $c->payment->code()] : null,
                 'amount'   => (float) $c->amount,
+                'branch'   => $c->branch?->name,
                 'date'     => $c->date->toDateString(),
                 'of'       => (int) ($ofBatch[$c->batch] ?? 1),
                 'paid_at'  => $c->paid_at?->format('d/m/Y'),
@@ -70,6 +78,7 @@ class FixedCostWebController extends Controller
             'filters'    => ['month' => $month, 'classification' => $class],
             'options'    => ['classifications' => FixedCost::CLASSIFICATIONS, 'currencies' => Requisition::CURRENCIES,
                 'payment_methods' => Requisition::PAYMENT_METHODS, 'cash_flow_concepts' => config('finance.cash_flow_concepts')],
+            'branches'   => Branch::orderBy('name')->get(['id', 'name']),
             'suppliers'  => Supplier::where('is_active', true)->orderBy('name')->limit(1000)->get(['id', 'name']),
             'accounts'   => CompanyBankAccount::where('is_active', true)->orderBy('bank')->get()->map(fn ($a) => ['id' => $a->id, 'label' => $a->label()]),
             'today'      => now(tenant_timezone())->toDateString(),
@@ -84,6 +93,7 @@ class FixedCostWebController extends Controller
             'classification' => ['required', Rule::in(FixedCost::CLASSIFICATIONS)],
             'supplier_id'    => ['nullable', Rule::exists('suppliers', 'id')->where('tenant_id', current_tenant_id_or_null())->whereNull('deleted_at')],
             'supplier_name'  => ['required_without:supplier_id', 'nullable', 'string', 'max:250'],
+            'branch_id'      => ['nullable', Rule::exists('branches', 'id')->where('tenant_id', current_tenant_id_or_null())->whereNull('deleted_at')],
             'bank'           => ['nullable', 'string', 'max:50'],
             'account_number' => ['nullable', 'string', 'max:100'],
             'detail'         => ['required', 'string', 'max:250'],
@@ -93,29 +103,109 @@ class FixedCostWebController extends Controller
             'installments'   => ['required', 'integer', 'min:1', 'max:60'],
         ], self::MESSAGES + ['supplier_name.required_without' => 'Elige un proveedor o escribe a quién se paga.'], [
             'classification' => 'la clasificación', 'detail' => 'el detalle', 'date' => 'la primera fecha', 'amount' => 'el monto por cuota',
-            'installments' => 'el número de cuotas',
+            'installments' => 'el número de cuotas', 'branch_id' => 'la agencia',
         ]);
 
         if ($data['supplier_id'] ?? null) {
             $data['supplier_name'] = Supplier::find($data['supplier_id'])->name;
         }
 
-        $batch = DB::transaction(function () use ($data) {
-            $batch = (int) FixedCost::lockForUpdate()->max('batch') + 1;
-            $first = Carbon::parse($data['date']);
-            for ($i = 0; $i < (int) $data['installments']; $i++) {
-                $date = $first->copy()->addMonthsNoOverflow($i);
-                FixedCost::create(array_merge(collect($data)->except('installments')->all(), [
-                    'date' => $date->toDateString(), 'period' => $date->format('Y-m'), 'installment' => $i + 1,
-                    'frequency' => 30, 'batch' => $batch, 'is_active' => true,
-                ]));
-            }
-
-            return $batch;
-        });
+        $batch = DB::transaction(fn () => FixedCost::issue(collect($data)->except('installments')->all(), FixedCost::dueDates($data['date'], (int) $data['installments'])));
         $this->audit->log('fixed_cost.created', null, ['batch' => $batch, 'detail' => $data['detail'], 'installments' => $data['installments']]);
 
         return back()->with('success', $data['installments'] > 1 ? "Costo fijo registrado con {$data['installments']} cuotas mensuales." : 'Costo fijo registrado.');
+    }
+
+    /** Plantilla de Excel para cargar los costos fijos del año (HAL-08) */
+    public function template(): BinaryFileResponse
+    {
+        $path = tempnam(sys_get_temp_dir(), 'cf') . '.xlsx';
+        FixedCostImport::template($path, $this->company());
+
+        return response()->download($path, 'plantilla-costos-fijos.xlsx')->deleteFileAfterSend();
+    }
+
+    /** Lo que se generaría con el archivo, con sus errores y totales; no guarda nada */
+    public function preview(Request $request): JsonResponse
+    {
+        [$rows, $errors, $others] = $this->readImport($request);
+        $good = array_diff_key($rows, $errors);
+        $branches = Branch::pluck('name', 'id');
+        $totals = [];
+        foreach ($good as $row) {
+            foreach ($row['dates'] as $date) {
+                $slot = substr($date, 0, 4) . ' ' . $row['currency'];
+                $totals[$slot] = round(($totals[$slot] ?? 0) + (float) $row['amount'], 2);
+            }
+        }
+        ksort($totals);
+
+        return response()->json([
+            'count' => count($rows), 'valid' => count($good), 'invalid' => count($errors), 'others' => $others,
+            'installments' => array_sum(array_map(fn ($r) => count($r['dates']), $good)),
+            'totals' => array_map(fn ($slot, $total) => ['year' => substr($slot, 0, 4), 'currency' => substr($slot, 5), 'total' => $total], array_keys($totals), $totals),
+            'errors' => array_values(array_slice($errors, 0, 50)),
+            'rows'   => array_map(fn ($line, $r) => array_intersect_key($r, array_flip(['classification', 'detail', 'supplier_name', 'currency'])) + [
+                'line' => $line, 'branch' => $branches[$r['branch_id']] ?? null, 'amount' => is_numeric($r['amount']) ? (float) $r['amount'] : null,
+                'installments' => $r['installments'], 'first' => $r['dates'][0] ?? null, 'last' => end($r['dates']) ?: null, 'error' => $errors[$line] ?? null,
+            ], array_keys($rows), $rows),
+        ]);
+    }
+
+    /** Todo o nada: con una fila mal no se guarda ninguna */
+    public function import(Request $request): RedirectResponse
+    {
+        [$installments, $count] = DB::transaction(function () use ($request) {
+            // Quien importe a la vez espera aquí y luego ve lo ya registrado como repetido
+            Tenant::whereKey(current_tenant_id_or_null())->lockForUpdate()->first();
+            [$rows, $errors] = $this->readImport($request);
+            if ($errors) {
+                throw ValidationException::withMessages(['file' => implode("\n", array_slice($errors, 0, 20))]);
+            }
+            $installments = 0;
+            foreach ($rows as $row) {
+                if ($row['ruc'] && ! $row['supplier_id']) {
+                    // Proveedor nuevo, o uno eliminado que vuelve a usarse
+                    $supplier = Supplier::withTrashed()->firstOrCreate(['ruc' => $row['ruc']], ['name' => $row['supplier_name'], 'is_active' => true]);
+                    $supplier->trashed() && $supplier->restore();
+                    $row['supplier_id'] = $supplier->id;
+                }
+                FixedCost::issue(array_intersect_key($row, array_flip(['classification', 'detail', 'supplier_id', 'supplier_name', 'branch_id', 'amount', 'currency'])), $row['dates']);
+                $installments += count($row['dates']);
+            }
+
+            return [$installments, count($rows)];
+        });
+        $this->audit->log('fixed_cost.imported', null, ['rows' => $count, 'installments' => $installments]);
+
+        return back()->with('success', "{$count} costos fijos importados con {$installments} cuotas mensuales.");
+    }
+
+    /** @return array{0: array<int, array<string, mixed>>, 1: array<int, string>, 2: int} */
+    private function readImport(Request $request): array
+    {
+        $tenant = $this->company();
+        $request->validate(['file' => ['required', 'file', 'mimes:xlsx,xls,csv,txt', 'max:5120']], ['file.mimes' => 'Sube la plantilla en Excel (.xlsx, .xls) o CSV.'], ['file' => 'el archivo']);
+        try {
+            $result = FixedCostImport::check($request->file('file')->getRealPath(), $tenant, SetWebTenant::switchableTenants($request->user())->push($tenant)->unique('id'));
+        } catch (\PhpOffice\PhpSpreadsheet\Exception) {
+            throw ValidationException::withMessages(['file' => 'No se pudo leer el archivo. Usa la plantilla.']);
+        }
+        if (! $result[0]) {
+            throw ValidationException::withMessages(['file' => $result[2] ? 'Todas las filas son de otra empresa: elígela arriba y vuelve a subir el archivo.' : 'El archivo no tiene costos fijos.']);
+        }
+        if (count($result[0]) > FixedCostImport::MAX_ROWS) {
+            throw ValidationException::withMessages(['file' => 'Máximo ' . FixedCostImport::MAX_ROWS . ' filas por archivo.']);
+        }
+
+        return $result;
+    }
+
+    private function company(): Tenant
+    {
+        abort_unless(current_tenant_id_or_null(), 422, 'Elige una empresa.');
+
+        return Tenant::findOrFail(current_tenant_id_or_null());
     }
 
     /** Ajusta una cuota (ACTUALIZAR_cf) */

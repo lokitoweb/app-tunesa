@@ -127,7 +127,7 @@ class SetWebTenant
      */
     public const SINGLE_COMPANY_ROUTES = [
         'treasury.*', 'petty-cash.*', 'petty-cash-approvals.*', 'fixed-costs.*', 'cash-flow.*', 'finance-reports.*',
-        'payroll-payments.*', 'inventory.*', 'fuel.*', 'purchases.*',
+        'payroll-payments.*', 'inventory.*', 'assets.*', 'fuel.*', 'purchases.*',
         // RR. HH. que se configura o calcula por empresa
         'expirations.*', 'labor-regimes.*', 'cts-deposits.*', 'document-templates.*',
     ];

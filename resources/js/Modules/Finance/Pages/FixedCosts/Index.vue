@@ -1,5 +1,6 @@
 <script setup>
 import { ref, computed } from 'vue';
+import axios from 'axios';
 import { router, useForm } from '@inertiajs/vue3';
 import AppLayout from '@/Modules/Core/Layouts/AppLayout.vue';
 import AppModal from '@/Modules/Core/Components/AppModal.vue';
@@ -14,6 +15,7 @@ const props = defineProps({
     options: { type: Object, required: true },
     suppliers: { type: Array, default: () => [] },
     accounts: { type: Array, default: () => [] },
+    branches: { type: Array, default: () => [] },
     today: { type: String, required: true },
 });
 
@@ -31,7 +33,7 @@ function go(params) {
 
 // ---------------------------------------------------------------- alta (genera cuotas)
 const showForm = ref(false);
-const blank = () => ({ classification: 'ARRENDAMIENTO', supplier_id: '', supplier_name: '', bank: '', account_number: '', detail: '', date: `${props.filters.month}-01`, amount: '', currency: 'PEN', installments: 12 });
+const blank = () => ({ classification: 'ARRENDAMIENTO', supplier_id: '', supplier_name: '', bank: '', account_number: '', detail: '', date: `${props.filters.month}-01`, amount: '', currency: 'PEN', installments: 12, branch_id: '' });
 const form = useForm(blank());
 function openCreate() {
     if (!ensureTenant({ message: 'El costo fijo se registra en una empresa.' })) return;
@@ -41,6 +43,45 @@ function openCreate() {
 }
 function submit() {
     form.post('/fixed-costs', { preserveScroll: true, onSuccess: () => (showForm.value = false) });
+}
+
+// ---------------------------------------------------------------- importar desde Excel (HAL-08)
+const showImport = ref(false);
+const importForm = useForm({ file: null });
+const preview = ref(null);
+const previewing = ref(false);
+function openImport() {
+    if (!ensureTenant({ message: 'Los costos fijos se importan en una empresa.' })) return;
+    importForm.reset();
+    importForm.clearErrors();
+    preview.value = null;
+    showImport.value = true;
+}
+async function loadPreview(file) {
+    preview.value = null;
+    importForm.clearErrors();
+    importForm.file = file || null;
+    if (!file) return;
+    previewing.value = true;
+    const data = new FormData();
+    data.append('file', file);
+    try {
+        preview.value = (await axios.post('/fixed-costs/import/preview', data)).data;
+    } catch (e) {
+        importForm.setError('file', Object.values(e.response?.data?.errors || {}).flat().join('\n') || e.response?.data?.message || 'No se pudo revisar el archivo.');
+    } finally {
+        previewing.value = false;
+    }
+}
+function submitImport() {
+    importForm.post('/fixed-costs/import', {
+        preserveScroll: true, forceFormData: true,
+        onSuccess: () => {
+            showImport.value = false;
+            const first = preview.value?.rows.map((r) => r.first).sort()[0];
+            if (first) go({ month: first.slice(0, 7), classification: undefined }); // se ve lo recién importado
+        },
+    });
 }
 
 // ---------------------------------------------------------------- ajuste de una cuota
@@ -92,6 +133,7 @@ const isOverdue = (c) => c.is_active && !c.paid_at && c.date < props.today;
             </div>
             <div class="page-actions">
                 <a :href="exportUrl" class="btn btn-light border"><i class="bi bi-file-earmark-spreadsheet me-1"></i>Exportar a Excel</a>
+                <button type="button" class="btn btn-light border" @click="openImport"><i class="bi bi-upload me-1"></i>Importar Excel</button>
                 <button type="button" class="btn btn-primary" @click="openCreate"><i class="bi bi-plus-lg me-1"></i>Nuevo costo fijo</button>
             </div>
         </header>
@@ -126,7 +168,7 @@ const isOverdue = (c) => c.is_active && !c.paid_at && c.date < props.today;
                             <td data-label="Costo" class="cell-main">
                                 <div class="min-w-0">
                                     <div class="cell-title text-truncate">{{ c.supplier_name }}</div>
-                                    <div class="cell-sub text-truncate">{{ c.classification }} · {{ c.detail }}</div>
+                                    <div class="cell-sub text-truncate">{{ c.classification }} · {{ c.detail }}<span v-if="c.branch"> · {{ c.branch }}</span></div>
                                 </div>
                             </td>
                             <td data-label="Cuota" class="text-nowrap">{{ c.installment }} de {{ c.of }}</td>
@@ -177,6 +219,14 @@ const isOverdue = (c) => c.is_active && !c.paid_at && c.date < props.today;
                         <option v-for="s in suppliers" :key="s.id" :value="s.id">{{ s.name }}</option>
                     </select>
                 </div>
+                <div v-if="branches.length" class="col-12">
+                    <label class="form-label" for="fc-branch">Agencia</label>
+                    <select id="fc-branch" v-model="form.branch_id" class="form-select" :class="{ 'is-invalid': form.errors.branch_id }">
+                        <option value="">— Toda la empresa —</option>
+                        <option v-for="b in branches" :key="b.id" :value="b.id">{{ b.name }}</option>
+                    </select>
+                    <div class="invalid-feedback">{{ form.errors.branch_id }}</div>
+                </div>
                 <div v-if="!form.supplier_id" class="col-12">
                     <label class="form-label" for="fc-name">A quién se paga *</label>
                     <input id="fc-name" v-model="form.supplier_name" class="form-control" :class="{ 'is-invalid': form.errors.supplier_name }" maxlength="250" />
@@ -224,6 +274,49 @@ const isOverdue = (c) => c.is_active && !c.paid_at && c.date < props.today;
                 <button type="button" class="btn btn-light border" @click="showForm = false">Cancelar</button>
                 <button type="submit" form="fc-form" class="btn btn-primary" :disabled="form.processing">
                     <span v-if="form.processing" class="spinner-border spinner-border-sm me-1"></span>Registrar
+                </button>
+            </template>
+        </AppModal>
+
+        <!-- Importar desde Excel: se revisa antes de guardar -->
+        <AppModal :show="showImport" title="Importar costos fijos" size="xl" :busy="importForm.processing" @close="showImport = false">
+            <template #subtitle>Una fila por costo: el monto es el de cada cuota y el sistema genera todos sus meses.
+                <a href="/fixed-costs/template" class="text-nowrap"><i class="bi bi-download me-1"></i>Descargar plantilla</a></template>
+            <form id="fc-import-form" novalidate @submit.prevent="submitImport">
+                <label class="form-label" for="fci-file">Archivo (.xlsx, .xls o .csv, máx. 5 MB) *</label>
+                <input id="fci-file" type="file" accept=".xlsx,.xls,.csv" class="form-control" :class="{ 'is-invalid': importForm.errors.file }" @input="loadPreview($event.target.files[0])" />
+                <ul v-if="importForm.errors.file" class="small text-danger mt-1 mb-0 ps-3"><li v-for="(e, i) in importForm.errors.file.split('\n')" :key="i">{{ e }}</li></ul>
+                <div v-if="previewing" class="small text-body-secondary mt-2"><span class="spinner-border spinner-border-sm me-1"></span>Revisando el archivo…</div>
+                <div v-if="preview" class="mt-3">
+                    <div class="preview-stats mb-2">
+                        <div class="concept-card"><div class="concept-card-title">Costos</div><div class="concept-card-value">{{ preview.count }}</div></div>
+                        <div class="concept-card"><div class="concept-card-title">Cuotas</div><div class="concept-card-value">{{ preview.installments }}</div></div>
+                        <div v-for="t in preview.totals" :key="t.year + t.currency" class="concept-card"><div class="concept-card-title">Total {{ t.year }}</div><div class="concept-card-value">{{ money(t.total, t.currency) }}</div></div>
+                        <div v-if="preview.invalid" class="concept-card"><div class="concept-card-title">Por corregir</div><div class="concept-card-value text-danger">{{ preview.invalid }}</div></div>
+                    </div>
+                    <p v-if="preview.others" class="small text-body-secondary mb-2">{{ preview.others }} fila(s) son de otra empresa y aquí no se importan: sube el mismo archivo en esa empresa.</p>
+                    <div class="table-responsive surface" style="max-height: 300px">
+                        <table class="table table-sm data-table small mb-0 align-middle">
+                            <thead><tr><th>Fila</th><th>Costo</th><th>Agencia</th><th>Primera y última cuota</th><th class="text-end">Cuotas</th><th class="text-end">Monto por cuota</th></tr></thead>
+                            <tbody>
+                                <tr v-for="r in preview.rows" :key="r.line" :class="{ 'is-overdue': r.error }">
+                                    <td>{{ r.line }}</td>
+                                    <td>{{ r.supplier_name || '—' }}<div class="cell-sub">{{ [r.classification, r.detail].filter(Boolean).join(' · ') }}</div><div v-if="r.error" class="text-danger">{{ r.error }}</div></td>
+                                    <td>{{ r.branch || '—' }}</td>
+                                    <td class="text-nowrap">{{ r.first ? `${fmt(r.first)} al ${fmt(r.last)}` : '—' }}</td>
+                                    <td class="text-end">{{ r.installments }}</td>
+                                    <td class="text-end text-nowrap">{{ r.amount === null ? '—' : money(r.amount, r.currency) }}</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                    <p v-if="preview.invalid" class="small text-danger mt-2 mb-0">Corrige las filas marcadas y vuelve a elegir el archivo: no se guarda nada hasta que todas estén bien.</p>
+                </div>
+            </form>
+            <template #footer>
+                <button type="button" class="btn btn-light border" @click="showImport = false">Cancelar</button>
+                <button type="submit" form="fc-import-form" class="btn btn-primary" :disabled="importForm.processing || previewing || !preview || preview.invalid > 0">
+                    <span v-if="importForm.processing" class="spinner-border spinner-border-sm me-1"></span>Importar
                 </button>
             </template>
         </AppModal>

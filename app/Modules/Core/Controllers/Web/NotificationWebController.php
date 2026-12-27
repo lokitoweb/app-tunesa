@@ -134,6 +134,7 @@ class NotificationWebController extends Controller
             'report.monthly_ready'    => $user->can('reports.export') && isset($data['tenant_id'], $data['period'])
                 ? \App\Modules\Attendance\Notifications\MonthlyReportReady::signedUrl((int) $data['tenant_id'], (string) $data['period'], 1)
                 : null,
+            'asset_transfer.pending', 'asset_transfer.received', 'asset_transfer.cancelled' => $user->can('assets.manage') || $user->can('assets.receive') ? route('assets.index') : null,
             default => null,
         };
     }
@@ -153,6 +154,9 @@ class NotificationWebController extends Controller
         }
         if (str_starts_with($t, 'requisition') || str_starts_with($t, 'petty_cash') || str_starts_with($t, 'payroll')) {
             return ['label' => 'Pagos & Compras', 'color' => 'success', 'icon' => 'cash-coin'];
+        }
+        if (str_starts_with($t, 'asset_transfer')) {
+            return ['label' => 'Activos fijos', 'color' => 'info', 'icon' => 'truck'];
         }
         if (str_starts_with($t, 'document')) {
             return ['label' => 'Documentación', 'color' => 'info', 'icon' => 'folder-check'];

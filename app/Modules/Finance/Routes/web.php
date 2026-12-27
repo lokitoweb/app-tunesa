@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Finance\Controllers\Web\AssetWebController;
 use App\Modules\Finance\Controllers\Web\CashFlowWebController;
 use App\Modules\Finance\Controllers\Web\FixedCostWebController;
 use App\Modules\Finance\Controllers\Web\FuelWebController;
@@ -125,6 +126,9 @@ Route::middleware(['auth', 'web.tenant'])->prefix('petty-cash-approvals')->name(
 Route::middleware(['auth', 'web.tenant', 'can:fixed_costs.manage'])->prefix('fixed-costs')->name('fixed-costs.')->group(function () {
     Route::get('/', [FixedCostWebController::class, 'index'])->name('index');
     Route::post('/', [FixedCostWebController::class, 'store'])->name('store');
+    Route::get('/template', [FixedCostWebController::class, 'template'])->name('template');
+    Route::post('/import', [FixedCostWebController::class, 'import'])->name('import')->middleware('throttle:10,1,fixed-import');
+    Route::post('/import/preview', [FixedCostWebController::class, 'preview'])->name('import.preview')->middleware('throttle:60,1,fixed-preview');
     Route::put('/{id}', [FixedCostWebController::class, 'update'])->name('update')->whereNumber('id');
     Route::post('/{id}/cancel', [FixedCostWebController::class, 'cancel'])->name('cancel')->whereNumber('id');
     Route::post('/{id}/send', [FixedCostWebController::class, 'send'])->name('send')->whereNumber('id');
@@ -154,6 +158,18 @@ Route::middleware(['auth', 'web.tenant', 'can:inventory.manage'])->prefix('inven
     Route::get('/units', [InventoryWebController::class, 'units'])->name('units');
     Route::post('/entries', [StockEntryWebController::class, 'store'])->name('entries.store');
     Route::get('/ruc/{ruc}', [SupplierWebController::class, 'lookupRuc'])->name('ruc')->where('ruc', '\d{11}')->middleware('throttle:30,1');
+});
+// Activos fijos (HAL-11): inventario por sede; registrar y trasladar con assets.manage, confirmar lo que llega con assets.receive
+Route::middleware(['auth', 'web.tenant'])->prefix('fixed-assets')->name('assets.')->group(function () {
+    Route::get('/', [AssetWebController::class, 'index'])->name('index');
+    Route::get('/{id}', [AssetWebController::class, 'show'])->name('show')->whereNumber('id');
+    Route::post('/transfers/{id}/receive', [AssetWebController::class, 'receive'])->name('transfers.receive')->whereNumber('id');
+    Route::middleware('can:assets.manage')->group(function () {
+        Route::post('/', [AssetWebController::class, 'store'])->name('store');
+        Route::put('/{id}', [AssetWebController::class, 'update'])->name('update')->whereNumber('id');
+        Route::post('/{id}/transfer', [AssetWebController::class, 'transfer'])->name('transfer')->whereNumber('id');
+        Route::post('/transfers/{id}/cancel', [AssetWebController::class, 'cancel'])->name('transfers.cancel')->whereNumber('id');
+    });
 });
 Route::middleware(['auth', 'web.tenant', 'can:fuel.manage'])->prefix('fuel')->name('fuel.')->group(function () {
     Route::get('/', [FuelWebController::class, 'index'])->name('index');
@@ -191,6 +207,7 @@ Route::middleware(['auth', 'web.tenant', 'can:suppliers.view'])->get('/purchases
 // Reportes en Excel (Crystal Reports de sisgere); cada reporte valida su permiso
 Route::middleware(['auth', 'web.tenant'])->prefix('finance-reports')->name('finance-reports.')->group(function () {
     Route::get('/', [\App\Modules\Finance\Controllers\Web\ReportWebController::class, 'index'])->name('index');
+    Route::get('/vehicles', [\App\Modules\Finance\Controllers\Web\ReportWebController::class, 'vehicles'])->name('vehicles')->middleware('can:treasury.view');
     Route::get('/{report}', [\App\Modules\Finance\Controllers\Web\ReportWebController::class, 'download'])->name('download')
         ->where('report', '[a-z_]+')->middleware('throttle:30,1');
 });

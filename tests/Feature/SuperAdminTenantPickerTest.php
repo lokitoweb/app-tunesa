@@ -57,7 +57,7 @@ class SuperAdminTenantPickerTest extends TestCase
 
         // Saldos, totales y reportes son de una sola empresa: sin elegirla se pregunta, nunca se suman
         foreach (['/treasury', '/petty-cash', '/petty-cash-approvals', '/fixed-costs', '/cash-flow', '/finance-reports', "/finance-reports/scheduled{$range}",
-            '/payroll-payments', '/inventory', '/fuel', '/purchases/by-product',
+            '/payroll-payments', '/inventory', '/fixed-assets', '/fuel', '/purchases/by-product',
             '/expirations', '/labor-regimes', '/cts-deposits', '/document-templates'] as $url) {
             $this->actingAs($root)->get($url)->assertRedirect(\App\Modules\Core\Middleware\SetWebTenant::chooserUrl($url));
         }

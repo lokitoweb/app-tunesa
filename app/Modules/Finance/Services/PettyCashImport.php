@@ -35,6 +35,7 @@ final class PettyCashImport
         'Responsable'       => ['responsible', ['responsable']],
         'Empresa facturada' => ['billed_company', ['empresa', 'facturad']],
         'Tipo de gasto'     => ['expense_type', ['tipo de gasto', 'tipo gasto']],
+        'Placa'             => ['plate', ['placa', 'vehiculo']],
     ];
 
     /**
@@ -47,7 +48,7 @@ final class PettyCashImport
     public static function template(string $path): void
     {
         SpreadsheetRows::template($path, 'Caja chica', self::COLUMNS,
-            [now()->format('d/m/Y'), 'BOLETA', '20123456789', 'Útiles de oficina', 'ADMINISTRACIÓN', 'PEN', 45.50, 'B001-000123', 'EFECTIVO', 'Ana Ruiz Pérez', '', 'GASTOS ADMINISTRATIVOS']);
+            [now()->format('d/m/Y'), 'BOLETA', '20123456789', 'Útiles de oficina', 'ADMINISTRACIÓN', 'PEN', 45.50, 'B001-000123', 'EFECTIVO', 'Ana Ruiz Pérez', '', 'GASTOS ADMINISTRATIVOS', '']);
     }
 
     /**
@@ -99,6 +100,7 @@ final class PettyCashImport
             'responsible_name' => self::key($row['responsible'] ?? null) !== '' ? Str::limit(PettyCashConcept::normalize((string) $row['responsible']), 150, '') : null,
             'billed_company'  => self::key($row['billed_company'] ?? null) !== '' ? trim((string) $row['billed_company']) : null,
             'expense_type'    => self::key($row['expense_type'] ?? null) ?: null,
+            'plate'           => self::key($row['plate'] ?? null) !== '' ? trim((string) $row['plate']) : null,
         ];
     }
 

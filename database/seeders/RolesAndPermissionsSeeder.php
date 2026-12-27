@@ -125,6 +125,8 @@ class RolesAndPermissionsSeeder extends Seeder
         'company.document_code'   => ['Editar la abreviatura de la empresa en los correlativos (RQ/OC)', 'finance'],
         'fleet.manage'            => ['Registrar y editar los vehículos de la empresa', 'finance'],
         'inventory.manage'        => ['Almacén: recibir OC, entradas, salidas y kardex', 'finance'],
+        'assets.manage'           => ['Activos fijos: registrar, editar y trasladar entre sedes', 'finance'],
+        'assets.receive'          => ['Activos fijos: ver los de sus sedes y confirmar los traslados que llegan', 'finance'],
         'fuel.manage'             => ['Registrar cargas de combustible por vehículo', 'finance'],
         'signatories.manage'      => ['Designar apoderados, sus firmas y quién autoriza pagos', 'finance'],
         // Con responsables designados por área (Autorizar caja chica), solo ellos autorizan
@@ -158,7 +160,7 @@ class RolesAndPermissionsSeeder extends Seeder
             ['*', '-tenants.manage', '-tenants.branding', '-company.configure', '-audit.view', '-roles.manage',
                 '-suppliers.manage', '-requisitions.view_all', '-requisitions.approve', '-purchasing.manage',
                 '-treasury.view', '-treasury.pay', '-fixed_costs.manage', '-petty_cash.authorize',
-                '-fleet.manage', '-inventory.manage', '-fuel.manage', '-signatories.manage', '-employees.delete'],
+                '-fleet.manage', '-inventory.manage', '-assets.manage', '-assets.receive', '-fuel.manage', '-signatories.manage', '-employees.delete'],
         ],
         Role::MANAGER => [
             'Gerencia',
@@ -183,7 +185,7 @@ class RolesAndPermissionsSeeder extends Seeder
                 'attendance.mark', 'attendance.web_punch', 'attendance.mark_without_selfie', 'attendance.view_own', 'shifts.view_own',
                 'dashboard.view', 'reports.view', 'reports.export',
                 'payslips.manage', 'payroll.export',
-                ...self::FINANCE, 'company.document_code', 'fleet.manage', 'inventory.manage', 'fuel.manage', 'payroll.payments', 'payroll.cut',
+                ...self::FINANCE, 'company.document_code', 'fleet.manage', 'inventory.manage', 'assets.manage', 'fuel.manage', 'payroll.payments', 'payroll.cut',
                 'leave.request', 'payslips.view_own', 'profile.manage_own', 'training.view_own',
                 'benefits.view_own', 'birthdays.view', 'company_docs.view_own', 'announcements.view_own',
             ],
@@ -198,7 +200,7 @@ class RolesAndPermissionsSeeder extends Seeder
                 'leave.request', 'leave.approve_team',
                 'payslips.view_own', 'profile.manage_own', 'training.view_own',
                 'benefits.view_own', 'birthdays.view', 'company_docs.view_own', 'announcements.view_own',
-                'suppliers.view', 'requisitions.create', 'requisitions.app',
+                'suppliers.view', 'requisitions.create', 'requisitions.app', 'assets.receive',
             ],
         ],
         Role::LOGISTICS => [
@@ -206,7 +208,7 @@ class RolesAndPermissionsSeeder extends Seeder
             'Proveedores, productos, requerimientos, cotizaciones y órdenes de compra/servicio.',
             [
                 'suppliers.view', 'suppliers.manage', 'requisitions.create', 'requisitions.app', 'requisitions.view_all', 'purchasing.manage',
-                'fleet.manage', 'inventory.manage', 'fuel.manage',
+                'fleet.manage', 'inventory.manage', 'assets.manage', 'fuel.manage',
                 'dashboard.view', 'attendance.mark', 'attendance.view_own', 'shifts.view_own',
                 'leave.request', 'payslips.view_own', 'profile.manage_own', 'training.view_own',
                 'benefits.view_own', 'birthdays.view', 'company_docs.view_own', 'announcements.view_own',

@@ -80,9 +80,9 @@ class ReportsTest extends TestCase
         // Centro de costos: con placa solo ese vehículo (crcentro_c)
         Requisition::withoutGlobalScopes()->whereKey($adv->requisition_id)->update(['plate' => 't6c-831', 'stage' => 'ordered', 'ordered_at' => now()]);
         Requisition::withoutGlobalScopes()->whereKey($paid->requisition_id)->update(['plate' => 'ABC-123', 'stage' => 'paid', 'ordered_at' => now()]);
-        $this->assertCount(3, $this->sheet($this->get("/finance-reports/cost_center{$range}")));
+        $this->assertCount(5, $this->sheet($this->get("/finance-reports/cost_center{$range}"))); // encabezado, 2 gastos y el total de cada placa
         $one = $this->sheet($this->get("/finance-reports/cost_center{$range}&plate=T6C-831"));
-        $this->assertSame([2, 'T6C-831'], [count($one), $one[1][0]]);
+        $this->assertSame([3, 'T6C-831', 'TOTAL T6C-831'], [count($one), $one[1][0], $one[2][0]]);
 
         // RRHH ve el de colaboradores; un supervisor no ve ninguno
         $hr = $this->makeUser($acme, 'hr_manager');

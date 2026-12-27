@@ -6,11 +6,12 @@ use App\Modules\Core\Controllers\Controller;
 use App\Modules\Core\Models\User;
 use App\Modules\Core\Support\SpreadsheetRows;
 use App\Modules\Finance\Models\FixedCost;
-use App\Modules\Finance\Models\FuelLoad;
 use App\Modules\Finance\Models\PaymentCancellation;
 use App\Modules\Finance\Models\PaymentInstallment;
 use App\Modules\Finance\Models\PettyCashExpense;
 use App\Modules\Finance\Models\Requisition;
+use App\Modules\Finance\Models\Vehicle;
+use App\Modules\Finance\Services\VehicleCosts;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Inertia\Inertia;
@@ -34,7 +35,7 @@ class ReportWebController extends Controller
         'payments'         => ['Cancelaciones por requerimiento', 'Cada pago con su orden, cuota, operación y cuenta.', 'CRcancelaciones / CRcancelacionesreq', 'treasury.view'],
         'advances'         => ['Anticipos', 'Anticipos a proveedores y la orden a la que se aplicaron.', 'CRANTICIPOS / cradelantocf', 'treasury.view'],
         'fixed_costs'      => ['Costos fijos', 'Cuotas de costos fijos por clasificación y estado.', 'CRgastofijo', 'treasury.view'],
-        'cost_center'      => ['Centro de costos por placa', 'Órdenes y combustible por vehículo; con placa, solo ese vehículo.', 'crcentro_c / Crcentroc_gen', 'treasury.view'],
+        'cost_center'      => ['Centro de costos por placa', 'Lo que gastó cada vehículo: almacén, órdenes, combustible y caja chica, sin contar dos veces.', 'crcentro_c / Crcentroc_gen', 'treasury.view'],
         'petty_cash'       => ['Estadística de caja chica', 'Gastos de caja chica por caja y categoría.', 'CRestcajachica', 'treasury.view'],
         'petty_cash_detail' => ['Caja chica (detalle)', 'Cada gasto de caja chica del periodo con su recibo y comprobante.', 'CRcaja_chica', 'treasury.view'],
         'summary'          => ['Resumen general de requerimientos', 'Requerimientos del periodo con su etapa, orden y montos.', 'CRresumen', 'treasury.view'],
@@ -50,6 +51,30 @@ class ReportWebController extends Controller
             'reports' => $reports->map(fn ($r, $key) => ['key' => $key, 'title' => $r[0], 'description' => $r[1], 'legacy' => $r[2]])->values(),
             'from' => now(tenant_timezone())->startOfMonth()->toDateString(),
             'to'   => now(tenant_timezone())->toDateString(),
+        ]);
+    }
+
+    /** Gasto por vehículo del mes, en pantalla (HAL-10): por placa y concepto, con el detalle que lo sustenta */
+    public function vehicles(Request $request): Response
+    {
+        $month = preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', (string) $request->query('month')) ? $request->query('month') : now(tenant_timezone())->format('Y-m');
+        $start = Carbon::parse("{$month}-01");
+        $plates = Vehicle::orderBy('plate')->pluck('plate');
+        $key = Vehicle::plateKey($request->string('plate')->toString());
+        $plate = $key === '' ? null : ($plates->first(fn ($p) => Vehicle::plateKey($p) === $key) ?? mb_strtoupper(trim((string) $request->query('plate'))));
+        $lines = VehicleCosts::lines($start->toDateString(), $start->copy()->endOfMonth()->toDateString(), $plate);
+        $counted = $lines->where('counted', true);
+        $sum = fn (string $by) => $counted->groupBy(fn ($l) => "{$l[$by]}|{$l['currency']}")
+            ->map(fn ($g) => ['name' => $g[0][$by], 'currency' => $g[0]['currency'], 'count' => $g->count(), 'total' => round((float) $g->sum('amount'), 2)])->sortByDesc('total')->values();
+
+        return Inertia::render('Finance/Pages/Reports/Vehicles', [
+            'lines'    => $counted->values(),
+            'excluded' => $lines->where('counted', false)->values(),
+            'concepts' => $sum('concept'),
+            'by_plate' => $sum('plate'),
+            'totals'   => $counted->groupBy('currency')->map(fn ($g) => round((float) $g->sum('amount'), 2)),
+            'plates'   => $plates->merge($plate ? [$plate] : [])->unique()->values(),
+            'filters'  => ['month' => $month, 'plate' => $plate, 'from' => $start->toDateString(), 'to' => $start->copy()->endOfMonth()->toDateString()],
         ]);
     }
 
@@ -156,20 +181,13 @@ class ReportWebController extends Controller
 
     private function costCenter(Carbon $from, Carbon $to): array
     {
-        // Órdenes con placa (sin anuladas ni sin orden) y cargas de combustible, por vehículo y moneda; ?plate= = un vehículo (crcentro_c)
-        $plate = strtoupper(trim((string) request('plate')));
-        $orders = Requisition::whereIn('stage', ['ordered', 'paid'])->whereBetween('ordered_at', [$from, $to])->whereNotNull('plate')->where('plate', '!=', '')
-            ->when($plate !== '', fn ($q) => $q->whereRaw('upper(plate) = ?', [$plate]))
-            ->toBase()->selectRaw('upper(plate) as plate, currency, count(*) as n, sum(amount) as total')->groupBy('plate', 'currency')->get();
-        $fuel = FuelLoad::whereBetween('date', [$from->toDateString(), $to->toDateTimeString()])->with('vehicle:id,plate')
-            ->when($plate !== '', fn ($q) => $q->whereHas('vehicle', fn ($v) => $v->whereRaw('upper(plate) = ?', [$plate])))->get()
-            ->groupBy(fn ($f) => $f->vehicle?->plate ?? 'SIN PLACA');
+        // El mismo detalle de la pantalla (VehicleCosts), con el total de cada placa y moneda; ?plate= = un vehículo (crcentro_c)
+        $rows = VehicleCosts::lines($from->toDateString(), $to->toDateString(), request('plate'))->where('counted', true)
+            ->groupBy(fn ($l) => "{$l['plate']}|{$l['currency']}")->flatMap(fn ($g) => $g->map(fn ($l) => [
+                $l['plate'], Carbon::parse($l['date'])->format('d/m/Y'), $l['concept'], $l['detail'], $l['source'], $l['document'], $l['currency'], $l['amount'],
+            ])->push(["TOTAL {$g[0]['plate']}", null, null, null, null, null, $g[0]['currency'], round((float) $g->sum('amount'), 2)]));
 
-        $rows = $orders->map(fn ($o) => [$o->plate, 'Órdenes (OC/OS)', (int) $o->n, null, $o->currency, round((float) $o->total, 2)])
-            ->concat($fuel->map(fn ($g, $plate) => [$plate, 'Combustible', $g->count(), round((float) $g->sum('gallons'), 3), 'PEN', round((float) $g->sum('total'), 2)])->values())
-            ->sortBy(fn ($r) => "{$r[0]} {$r[1]}")->values();
-
-        return [['Placa', 'Concepto', 'Cantidad', 'Galones', 'Moneda', 'Total'], $rows];
+        return [['Placa', 'Fecha', 'Concepto', 'Detalle', 'Origen', 'Documento', 'Moneda', 'Total'], $rows];
     }
 
     private function pettyCashDetail(Carbon $from, Carbon $to): array

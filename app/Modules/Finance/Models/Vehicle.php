@@ -28,6 +28,12 @@ class Vehicle extends Model
         return $plate === '' ? null : $plate;
     }
 
+    /** Para comparar placas escritas con o sin guion o espacios: TG 545, tg-545 y TG545 son la misma */
+    public static function plateKey(?string $plate): string
+    {
+        return preg_replace('/[^A-Z0-9]/', '', strtoupper((string) $plate));
+    }
+
     public function branch(): BelongsTo
     {
         return $this->belongsTo(Branch::class);

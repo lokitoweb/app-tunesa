@@ -3,9 +3,11 @@
 namespace App\Modules\Finance\Services;
 
 use App\Modules\Core\Models\User;
+use App\Modules\Finance\Models\AssetTransfer;
 use App\Modules\Finance\Models\PaymentInstallment;
 use App\Modules\Finance\Models\PettyCashBatch;
 use App\Modules\Finance\Models\PettyCashExpense;
+use App\Modules\Finance\Notifications\AssetTransferNotice;
 use App\Modules\Finance\Notifications\PayrollDeposited;
 use App\Modules\Finance\Notifications\PettyCashBatchNotice;
 use App\Modules\Finance\Notifications\PettyCashRegistered;
@@ -54,6 +56,14 @@ class PaymentNotices
     {
         $people = $b->status === 'pending' ? PettyCashBatch::approversFor($b->department_id) : collect([$b->creator])->filter(fn ($u) => $u?->status === 'active');
         self::send($people, new PettyCashBatchNotice($b->loadMissing(['department', 'branch'])), $actor);
+    }
+
+    /** Traslado de activo: en camino, a su nuevo responsable y a los supervisores del destino; al cerrarse, también a quien lo envió */
+    public static function assetTransfer(AssetTransfer $t, User $actor): void
+    {
+        $ids = DB::table('branch_supervisors')->where('branch_id', $t->to_branch_id)->pluck('user_id')->push($t->employee_id)
+            ->when($t->status !== 'pending', fn ($c) => $t->status === 'received' ? collect([$t->sent_by, $t->employee_id]) : $c->push($t->sent_by));
+        self::send(User::withoutGlobalScopes()->whereNull('deleted_at')->whereIn('id', $ids->filter())->where('status', 'active')->get(), new AssetTransferNotice($t->loadMissing(['asset', 'from', 'to'])), $actor);
     }
 
     /** Personal activo de la empresa con ese permiso (según sus roles) */

@@ -37,7 +37,7 @@ class PettyCashExpense extends Model
         'tenant_id', 'receipt_number', 'date', 'description', 'category', 'beneficiary', 'document_type', 'document_number',
         'ruc', 'amount', 'cash_box', 'voucher_path', 'created_by',
         'branch_id', 'movement', 'expense_type', 'payment_method', 'beneficiary_type', 'employee_id', 'authorized_by_id', 'currency',
-        'responsible_id', 'responsible_name', 'billed_tenant_id', 'petty_cash_batch_id', 'review_status',
+        'responsible_id', 'responsible_name', 'billed_tenant_id', 'petty_cash_batch_id', 'review_status', 'vehicle_id',
     ];
 
     protected $casts = ['date' => 'date', 'amount' => 'decimal:2'];
@@ -49,6 +49,11 @@ class PettyCashExpense extends Model
     }
 
     /** Importación de la que vino; null = registrado a mano */
+    public function vehicle(): BelongsTo
+    {
+        return $this->belongsTo(Vehicle::class)->withTrashed();
+    }
+
     public function batch(): BelongsTo
     {
         return $this->belongsTo(PettyCashBatch::class, 'petty_cash_batch_id');

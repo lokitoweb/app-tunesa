@@ -82,6 +82,8 @@ class PanelNavigation
                 ['Finance', 'purchasing.manage', 'products.index', [], 'box', 'Productos', $request->routeIs('products.*')],
                 ['Finance', 'inventory.manage', 'inventory.index', [], 'box-seam', 'Almacén y kardex', $request->routeIs('inventory.*'),
                     fn () => $hasTenant ? \App\Modules\Finance\Models\Requisition::receivable()->count() : 0],
+                ['Finance', ['assets.manage', 'assets.receive'], 'assets.index', [], 'pc-display', 'Activos fijos', $request->routeIs('assets.*'),
+                    fn () => $hasTenant ? \App\Modules\Finance\Models\AssetTransfer::waitingFor($user) : 0],
                 ['Finance', 'fuel.manage', 'fuel.index', [], 'fuel-pump', 'Combustible', $request->routeIs('fuel.*')],
                 ['Finance', 'fleet.manage', 'vehicles.index', [], 'bus-front', 'Vehículos', $request->routeIs('vehicles.*')],
                 ['Finance', 'signatories.manage', 'signatories.index', [], 'pen', 'Apoderados y firmas', $request->routeIs('signatories.*')],
