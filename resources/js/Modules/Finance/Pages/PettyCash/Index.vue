@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref } from 'vue';
 import axios from 'axios';
-import { router, useForm, usePage } from '@inertiajs/vue3';
+import { Link, router, useForm, usePage } from '@inertiajs/vue3';
 import AppLayout from '@/Modules/Core/Layouts/AppLayout.vue';
 import AppModal from '@/Modules/Core/Components/AppModal.vue';
 import Pagination from '@/Modules/Core/Components/Pagination.vue';
@@ -25,6 +25,9 @@ const props = defineProps({
     import_branch: { type: Number, default: null },
     companies: { type: Array, default: () => [] },
     tenant_id: { type: Number, default: null },
+    departments: { type: Array, default: () => [] },
+    my_department: { type: Number, default: null },
+    pending: { type: Number, default: 0 },
 });
 const page = usePage();
 
@@ -117,14 +120,15 @@ function submit() {
 // Importación desde Excel
 const showImport = ref(false);
 const importInput = ref(null);
-const importForm = useForm({ file: null, cash_box: props.options.cash_boxes[0], branch_id: '', billed_tenant_id: '', choices: '' });
-const importErrors = computed(() => [importForm.errors.file, importForm.errors.cash_box, importForm.errors.branch_id, importForm.errors.billed_tenant_id].filter(Boolean).flatMap((e) => e.split('\n')));
+const importForm = useForm({ file: null, cash_box: props.options.cash_boxes[0], branch_id: '', billed_tenant_id: '', department_id: '', choices: '' });
+const importErrors = computed(() => [importForm.errors.file, importForm.errors.cash_box, importForm.errors.branch_id, importForm.errors.billed_tenant_id, importForm.errors.department_id].filter(Boolean).flatMap((e) => e.split('\n')));
 function openImport() {
     if (!ensureTenant({ message: 'Los gastos se importan en una empresa.' })) return;
     showForm.value = false;
     importForm.reset();
     importForm.branch_id = props.import_branch || '';
     importForm.billed_tenant_id = props.tenant_id || '';
+    importForm.department_id = props.my_department || '';
     choices.value = { responsibles: {}, concepts: {} };
     importForm.clearErrors();
     if (importInput.value) importInput.value.value = '';
@@ -140,12 +144,12 @@ const unmatched = computed(() => (preview.value?.unmatched.responsibles.length |
 async function loadPreview(keep = false) {
     if (keep !== true) preview.value = null; // al elegir un responsable o un tipo, la lista queda a la vista mientras se revisa
     importForm.clearErrors();
-    if (!importForm.file || !importForm.branch_id) return;
+    if (!importForm.file || !importForm.branch_id || (props.departments.length && !importForm.department_id)) return;
     importForm.choices = JSON.stringify(choices.value);
     previewing.value = true;
     const data = new FormData();
     data.append('file', importForm.file);
-    ['cash_box', 'branch_id', 'billed_tenant_id', 'choices'].forEach((k) => data.append(k, importForm[k] || ''));
+    ['cash_box', 'branch_id', 'billed_tenant_id', 'department_id', 'choices'].forEach((k) => data.append(k, importForm[k] || ''));
     try {
         preview.value = (await axios.post('/petty-cash/import/preview', data)).data;
     } catch (e) {
@@ -172,6 +176,7 @@ async function destroy(e) {
                 <p class="page-subtitle">Ingresos y egresos por agencia, con recibo correlativo, comprobante y saldo.</p>
             </div>
             <div class="page-actions">
+                <Link href="/petty-cash-approvals" class="btn btn-light border"><i class="bi bi-check2-square me-1"></i>Importaciones</Link>
                 <button type="button" class="btn btn-light border" :aria-expanded="showImport" @click="openImport"><i class="bi bi-file-earmark-spreadsheet me-1"></i>Importar Excel</button>
                 <button type="button" class="btn btn-primary" @click="openCreate"><i class="bi bi-plus-lg me-1"></i>Registrar movimiento</button>
             </div>
@@ -189,13 +194,19 @@ async function destroy(e) {
                     <option value="">Todas las agencias</option>
                     <option v-for="b in branches" :key="b.id" :value="b.id">{{ b.name }}</option>
                 </select>
-                <div class="ms-auto text-end">
+                <div class="ms-auto d-flex flex-wrap justify-content-end gap-3">
+                <div v-if="pending" class="text-end">
+                    <div class="dash-kpi-label">Por autorizar</div>
+                    <Link href="/petty-cash-approvals?status=pending" class="cell-amount fs-5 text-warning-emphasis" title="Importado que espera a su responsable: aún no suma">{{ money(pending) }}</Link>
+                </div>
+                <div class="text-end">
                     <div class="dash-kpi-label">Ingresos del mes</div>
                     <div class="cell-amount fs-5 text-success">{{ money(income) }}</div>
                 </div>
                 <div class="text-end">
                     <div class="dash-kpi-label">Egresos del mes</div>
                     <div class="cell-amount fs-5">{{ money(total) }}</div>
+                </div>
                 </div>
             </div>
             <div v-if="balances.length" class="surface-foot justify-content-start gap-2 flex-wrap">
@@ -224,11 +235,11 @@ async function destroy(e) {
                                         </div>
                                     </td>
                                     <td data-label="Comprobante" class="small">{{ e.document_type }} {{ e.document_number }}<div v-if="e.ruc" class="cell-sub font-monospace">{{ e.ruc }}</div><div v-if="e.billed_company" class="cell-sub">A nombre de {{ e.billed_company }}</div></td>
-                                    <td data-label="Monto" class="text-end text-nowrap"><span class="cell-amount" :class="{ 'text-success': e.movement === 'INGRESO' }">{{ e.movement === 'INGRESO' ? '+' : '−' }} {{ money(e.amount, e.currency) }}</span></td>
+                                    <td data-label="Monto" class="text-end text-nowrap"><span class="cell-amount" :class="{ 'text-success': e.movement === 'INGRESO' }">{{ e.movement === 'INGRESO' ? '+' : '−' }} {{ money(e.amount, e.currency) }}</span><div v-if="e.review_status !== 'authorized'"><span class="status-pill" :class="e.review_status === 'pending' ? 'tone-amber' : 'tone-rose'">{{ e.review_status === 'pending' ? 'Por autorizar' : 'Rechazado' }}</span></div></td>
                                     <td class="cell-actions">
                                         <div class="row-actions">
                                             <a v-if="e.has_voucher" :href="`/petty-cash/${e.id}/voucher`" target="_blank" rel="noopener" class="icon-btn" title="Ver comprobante" aria-label="Ver comprobante"><i class="bi bi-file-earmark-arrow-down"></i></a>
-                                            <button type="button" class="icon-btn" title="Editar gasto" aria-label="Editar gasto" @click="openEdit(e)"><i class="bi bi-pencil"></i></button>
+                                            <button v-if="e.review_status !== 'rejected'" type="button" class="icon-btn" title="Editar gasto" aria-label="Editar gasto" @click="openEdit(e)"><i class="bi bi-pencil"></i></button>
                                             <button type="button" class="icon-btn icon-btn-danger" title="Eliminar gasto" aria-label="Eliminar gasto" @click="destroy(e)"><i class="bi bi-trash3"></i></button>
                                         </div>
                                     </td>
@@ -256,14 +267,22 @@ async function destroy(e) {
                 <template #subtitle>Sirve la plantilla o el Excel de caja: fecha, clasificación, medio de pago, serie, número, RUC, glosa, responsable y monto.
                                     <a href="/petty-cash/template" class="text-nowrap"><i class="bi bi-download me-1"></i>Descargar plantilla</a></template>
                     <form id="pc-import-form" class="row g-3" novalidate @submit.prevent="submitImport">
-                            <div class="col-md-4">
+                            <div v-if="departments.length" class="col-md-6">
+                                <label class="form-label" for="pi-dep">Área *</label>
+                                <select id="pi-dep" v-model="importForm.department_id" class="form-select" :class="{ 'is-invalid': importForm.errors.department_id }" @change="loadPreview(true)">
+                                    <option value="" disabled>Elige…</option>
+                                    <option v-for="d in departments" :key="d.id" :value="d.id">{{ d.name }}</option>
+                                </select>
+                                <div class="form-text">Su responsable autoriza la importación; hasta entonces no suma en el saldo.</div>
+                            </div>
+                            <div class="col-md-6">
                                 <label class="form-label" for="pi-branch">Agencia *</label>
                                 <select id="pi-branch" v-model="importForm.branch_id" class="form-select" :class="{ 'is-invalid': importForm.errors.branch_id }" @change="loadPreview(true)">
                                     <option value="" disabled>Elige…</option>
                                     <option v-for="b in branches" :key="b.id" :value="b.id">{{ b.name }}</option>
                                 </select>
                             </div>
-                            <div class="col-md-4">
+                            <div class="col-md-6">
                                 <label class="form-label" for="pi-company">Empresa facturada</label>
                                 <select id="pi-company" v-model="importForm.billed_tenant_id" class="form-select" @change="loadPreview(true)">
                                     <option value="">— Sin indicar —</option>
@@ -271,7 +290,7 @@ async function destroy(e) {
                                 </select>
                                 <div class="form-text">Para las filas que no la traen en el Excel.</div>
                             </div>
-                            <div class="col-md-4">
+                            <div class="col-md-6">
                                 <label class="form-label" for="pi-box">Caja *</label>
                                 <select id="pi-box" v-model="importForm.cash_box" class="form-select" @change="loadPreview(true)"><option v-for="b in options.cash_boxes" :key="b" :value="b">{{ b }}</option></select>
                             </div>

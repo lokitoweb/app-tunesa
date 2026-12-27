@@ -176,7 +176,7 @@ class ReportWebController extends Controller
     {
         return [['Recibo', 'Fecha', 'Caja', 'Concepto', 'Categoría', 'Beneficiario', 'RUC', 'Comprobante', 'N.º comprobante', 'Monto S/',
             'Agencia', 'Tipo de gasto', 'Medio de pago', 'Responsable', 'Empresa facturada'],
-            PettyCashExpense::with(['branch:id,name', 'responsible:id,first_name,last_name', 'billedTenant:id,company_name'])->whereBetween('date', [$from->toDateString(), $to->toDateTimeString()])->orderBy('date')->orderBy('receipt_number')->limit(10000)->get()
+            PettyCashExpense::with(['branch:id,name', 'responsible:id,first_name,last_name', 'billedTenant:id,company_name'])->counted()->whereBetween('date', [$from->toDateString(), $to->toDateTimeString()])->orderBy('date')->orderBy('receipt_number')->limit(10000)->get()
                 ->map(fn ($e) => [$e->receipt_number, $e->date->format('d/m/Y'), $e->cash_box, $e->description, $e->category, $e->beneficiary, $e->ruc,
                     $e->document_type, $e->document_number, (float) $e->amount,
                     $e->branch?->name, $e->expense_type, $e->payment_method, $e->responsible?->full_name ?? $e->responsible_name, $e->billedTenant?->company_name])];
@@ -185,7 +185,7 @@ class ReportWebController extends Controller
     private function pettyCash(Carbon $from, Carbon $to): array
     {
         return [['Caja', 'Categoría', 'Mes', 'N.º de gastos', 'Total S/'],
-            PettyCashExpense::whereBetween('date', [$from->toDateString(), $to->toDateTimeString()])->toBase()
+            PettyCashExpense::counted()->whereBetween('date', [$from->toDateString(), $to->toDateTimeString()])->toBase()
                 ->selectRaw('cash_box, category, substr(date, 1, 7) as month, count(*) as n, sum(amount) as total')
                 ->groupBy('cash_box', 'category', 'month')->orderBy('cash_box')->orderBy('month')->get()
                 ->map(fn ($r) => [$r->cash_box, $r->category ?: 'Sin categoría', $r->month, (int) $r->n, round((float) $r->total, 2)])];

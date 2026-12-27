@@ -126,7 +126,7 @@ class SetWebTenant
      * así que en la vista global también se pregunta la empresa en vez de sumar todas.
      */
     public const SINGLE_COMPANY_ROUTES = [
-        'treasury.*', 'petty-cash.*', 'fixed-costs.*', 'cash-flow.*', 'finance-reports.*',
+        'treasury.*', 'petty-cash.*', 'petty-cash-approvals.*', 'fixed-costs.*', 'cash-flow.*', 'finance-reports.*',
         'payroll-payments.*', 'inventory.*', 'fuel.*', 'purchases.*',
         // RR. HH. que se configura o calcula por empresa
         'expirations.*', 'labor-regimes.*', 'cts-deposits.*', 'document-templates.*',

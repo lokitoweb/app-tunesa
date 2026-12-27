@@ -37,10 +37,22 @@ class PettyCashExpense extends Model
         'tenant_id', 'receipt_number', 'date', 'description', 'category', 'beneficiary', 'document_type', 'document_number',
         'ruc', 'amount', 'cash_box', 'voucher_path', 'created_by',
         'branch_id', 'movement', 'expense_type', 'payment_method', 'beneficiary_type', 'employee_id', 'authorized_by_id', 'currency',
-        'responsible_id', 'responsible_name', 'billed_tenant_id',
+        'responsible_id', 'responsible_name', 'billed_tenant_id', 'petty_cash_batch_id', 'review_status',
     ];
 
     protected $casts = ['date' => 'date', 'amount' => 'decimal:2'];
+
+    /** Solo lo autorizado cuenta en saldos, totales y reportes (lo importado espera a su responsable) */
+    public function scopeCounted(\Illuminate\Database\Eloquent\Builder $query): void
+    {
+        $query->where('review_status', 'authorized');
+    }
+
+    /** Importación de la que vino; null = registrado a mano */
+    public function batch(): BelongsTo
+    {
+        return $this->belongsTo(PettyCashBatch::class, 'petty_cash_batch_id');
+    }
 
     public function branch(): BelongsTo
     {

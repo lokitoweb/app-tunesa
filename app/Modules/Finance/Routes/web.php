@@ -7,6 +7,8 @@ use App\Modules\Finance\Controllers\Web\InventoryWebController;
 use App\Modules\Finance\Controllers\Web\PayrollPaymentWebController;
 use App\Modules\Finance\Controllers\Web\SignatoryWebController;
 use App\Modules\Finance\Controllers\Web\VehicleWebController;
+use App\Modules\Finance\Controllers\Web\PayrollSheetWebController;
+use App\Modules\Finance\Controllers\Web\PettyCashApprovalWebController;
 use App\Modules\Finance\Controllers\Web\PettyCashWebController;
 use App\Modules\Finance\Controllers\Web\RequisitionWebController;
 use App\Modules\Finance\Controllers\Web\SupplierWebController;
@@ -97,9 +99,9 @@ Route::middleware(['auth', 'web.tenant', 'can:treasury.view'])->prefix('treasury
 Route::middleware(['auth', 'web.tenant', 'can:fixed_costs.manage'])->prefix('petty-cash')->name('petty-cash.')->group(function () {
     Route::get('/', [PettyCashWebController::class, 'index'])->name('index');
     Route::post('/', [PettyCashWebController::class, 'store'])->name('store');
-    Route::post('/import', [PettyCashWebController::class, 'import'])->name('import')->middleware('throttle:10,1');
+    Route::post('/import', [PettyCashWebController::class, 'import'])->name('import')->middleware('throttle:10,1,petty-import');
     // Importar Archivo (Fcaja_chica): revisar antes de Procesar Carga; no guarda nada
-    Route::post('/import/preview', [PettyCashWebController::class, 'preview'])->name('import.preview')->middleware('throttle:20,1');
+    Route::post('/import/preview', [PettyCashWebController::class, 'preview'])->name('import.preview')->middleware('throttle:60,1,petty-preview');
     Route::get('/template', [PettyCashWebController::class, 'template'])->name('template');
     // Consulta rápida de DNI (RENIEC) o RUC (SUNAT) del tercero: la misma de Proveedores
     Route::get('/ruc/{ruc}', [SupplierWebController::class, 'lookupRuc'])->name('ruc')->where('ruc', '\d{11}')->middleware('throttle:30,1');
@@ -107,6 +109,15 @@ Route::middleware(['auth', 'web.tenant', 'can:fixed_costs.manage'])->prefix('pet
     Route::post('/{id}', [PettyCashWebController::class, 'update'])->name('update')->whereNumber('id'); // POST: lleva archivo
     Route::delete('/{id}', [PettyCashWebController::class, 'destroy'])->name('destroy')->whereNumber('id');
     Route::get('/{id}/voucher', [PettyCashWebController::class, 'voucher'])->name('voucher')->whereNumber('id');
+});
+
+// Autorización de lo importado en caja chica (HAL-06): solo el responsable del área; quién lo es se designa con signatories.manage
+Route::middleware(['auth', 'web.tenant'])->prefix('petty-cash-approvals')->name('petty-cash-approvals.')->group(function () {
+    Route::get('/', [PettyCashApprovalWebController::class, 'index'])->name('index');
+    Route::get('/{id}', [PettyCashApprovalWebController::class, 'show'])->name('show')->whereNumber('id');
+    Route::post('/{id}/review', [PettyCashApprovalWebController::class, 'review'])->name('review')->whereNumber('id')->middleware('can:petty_cash.authorize');
+    Route::post('/approvers', [PettyCashApprovalWebController::class, 'storeApprover'])->name('approvers.store')->middleware('can:signatories.manage');
+    Route::delete('/approvers/{id}', [PettyCashApprovalWebController::class, 'destroyApprover'])->name('approvers.destroy')->whereNumber('id')->middleware('can:signatories.manage');
 });
 
 // Costos fijos: cuotas mensuales por lote (arrendamientos, leasing, seguros...)
@@ -152,8 +163,14 @@ Route::middleware(['auth', 'web.tenant', 'can:fuel.manage'])->prefix('fuel')->na
 Route::middleware(['auth', 'web.tenant', 'can:payroll.payments'])->prefix('payroll-payments')->name('payroll-payments.')->group(function () {
     Route::get('/', [PayrollPaymentWebController::class, 'index'])->name('index');
     Route::post('/import', [PayrollPaymentWebController::class, 'import'])->name('import')->middleware('throttle:10,1');
-    // Grilla ADJ1: generar las órdenes del periodo y programar el pago de los marcados (el mismo día)
-    Route::post('/generate', [PayrollPaymentWebController::class, 'generate'])->name('generate')->middleware('throttle:10,1');
+    // Hoja de planilla (HAL-02): guardar el borrador, hacer el corte, reabrirlo o generar sus pagos
+    Route::post('/sheets', [PayrollSheetWebController::class, 'save'])->name('sheets.save')->middleware('throttle:30,1,sheet-save');
+    Route::middleware('can:payroll.cut')->group(function () {
+        Route::post('/sheets/cut', [PayrollSheetWebController::class, 'cut'])->name('sheets.cut')->middleware('throttle:20,1,sheet-cut');
+        Route::post('/sheets/{id}/reopen', [PayrollSheetWebController::class, 'reopen'])->name('sheets.reopen')->whereNumber('id');
+        Route::post('/sheets/{id}/generate', [PayrollSheetWebController::class, 'generate'])->name('sheets.generate')->whereNumber('id')->middleware('throttle:20,1,sheet-generate');
+    });
+    // Programar el pago de los marcados (el mismo día)
     Route::post('/schedule', [PayrollPaymentWebController::class, 'schedule'])->name('schedule')->middleware('throttle:20,1');
     Route::get('/template', [PayrollPaymentWebController::class, 'template'])->name('template');
 });

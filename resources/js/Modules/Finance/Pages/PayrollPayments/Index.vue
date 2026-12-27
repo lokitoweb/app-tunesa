@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue';
 import { Link, router, useForm } from '@inertiajs/vue3';
 import AppLayout from '@/Modules/Core/Layouts/AppLayout.vue';
 import AppModal from '@/Modules/Core/Components/AppModal.vue';
+import { useConfirm } from '@/Modules/Core/Composables/useConfirm';
 import { useTenantPicker } from '@/Modules/Core/Composables/useTenantPicker';
 import { money } from '@/Modules/Core/format';
 
@@ -18,21 +19,25 @@ const props = defineProps({
     today: { type: String, required: true },
     staff: { type: Array, default: () => [] },
     concept: { type: String, default: 'HABERES' },
+    draft: { type: Object, default: () => ({ version: 0, saved: null }) },
+    cuts: { type: Array, default: () => [] },
 });
 
 const { ensureTenant } = useTenantPicker();
+const { ask } = useConfirm();
 
 // Estado de cada pago con los tonos del sistema
 const tone = { 'Por programar': 'tone-neutral', Programado: 'tone-brand', Autorizado: 'tone-blue', Amortizado: 'tone-amber', Pagado: 'tone-emerald' };
 
 const showImport = ref(false);
 const fileInput = ref(null);
-const form = useForm({ file: null, period: props.period, concept: 'HABERES', due_date: props.today });
-const errors = computed(() => [form.errors.file, form.errors.period, form.errors.concept, form.errors.due_date].filter(Boolean).flatMap((e) => e.split('\n')));
+const form = useForm({ file: null, period: props.period, concept: 'HABERES' });
+const errors = computed(() => [form.errors.file, form.errors.period, form.errors.concept].filter(Boolean).flatMap((e) => e.split('\n')));
 function open() {
     if (!ensureTenant({ message: 'La planilla se importa en una empresa.' })) return;
     form.reset();
     form.period = props.period;
+    form.concept = props.concept;
     form.clearErrors();
     if (fileInput.value) fileInput.value.value = '';
     showImport.value = true;
@@ -45,14 +50,15 @@ const go = (period, concept = props.concept) => router.get('/payroll-payments', 
 // ---------------------------------------------------------------- grilla ADJ1: editar, generar y programar
 // Personal sin el pago del periodo: monto, banco, cuenta y CCI editables (en blanco no cambia la cuenta del legajo)
 const picked = ref([]);
-const grid = useForm({ period: props.period, concept: props.concept, rows: [] });
-// Al aprobar una cuenta llega la lista otra vez: lo que ya se escribió en la grilla no se pierde
+const grid = useForm({ period: props.period, concept: props.concept, version: 0, rows: [] });
+// Al aprobar una cuenta llega la lista otra vez: lo que ya se escribió en la grilla no se pierde (si la planilla cambió, mandan los montos guardados)
 const toLines = (staff, typed = {}) => staff.map((s) => ({ ...s, bank_name: '', bank_account_number: '', interbank_code: '', amount: s.amount ?? '', ...typed[s.employee_id] }));
 const lines = ref(toLines(props.staff));
-let shown = `${props.period}|${props.concept}`;
+const sheetKey = () => `${props.period}|${props.concept}|${props.draft.version}|${props.cuts.map((c) => c.id + c.status)}`;
+let shown = sheetKey();
 // Al generar, cambiar de periodo o de concepto llegan otros datos: la grilla y lo marcado se rehacen
 watch(() => props.staff, (staff) => {
-    const now = `${props.period}|${props.concept}`;
+    const now = sheetKey();
     const typed = now === shown ? Object.fromEntries(lines.value.map((l) => [l.employee_id, { amount: l.amount, bank_name: l.bank_name, bank_account_number: l.bank_account_number, interbank_code: l.interbank_code }])) : {};
     if (now !== shown) grid.clearErrors();
     shown = now;
@@ -60,13 +66,34 @@ watch(() => props.staff, (staff) => {
 });
 watch(() => props.payments, () => { picked.value = []; });
 const toGenerate = computed(() => lines.value.filter((l) => Number(l.amount) > 0));
-function generate() {
-    if (!ensureTenant({ message: 'La planilla se genera en una empresa.' })) return;
+const gridTotal = computed(() => toGenerate.value.reduce((s, l) => s + Number(l.amount), 0));
+// Hoja de planilla: guardar el borrador, cortar (se cierra) y generar los pagos con los montos cortados
+async function saveSheet(cut) {
+    if (!ensureTenant({ message: 'La planilla se prepara en una empresa.' })) return;
+    if (cut && !(await ask({ title: '¿Hacer el corte?', message: `${toGenerate.value.length} colaborador(es) por ${money(gridTotal.value)}. La planilla se cierra con estos montos; lo que cambies después va al siguiente corte.`, confirmText: 'Sí, cortar', icon: 'bi bi-scissors' }))) return;
     grid.period = props.period;
     grid.concept = props.concept;
-    grid.rows = toGenerate.value.map((l) => ({ employee_id: l.employee_id, amount: l.amount, bank_name: l.bank_name, bank_account_number: l.bank_account_number, interbank_code: l.interbank_code }));
-    grid.post('/payroll-payments/generate', { preserveScroll: true });
+    grid.version = props.draft.version;
+    grid.rows = lines.value.map((l) => ({ employee_id: l.employee_id, amount: l.amount, bank_name: l.bank_name, bank_account_number: l.bank_account_number, interbank_code: l.interbank_code }));
+    grid.post(cut ? '/payroll-payments/sheets/cut' : '/payroll-payments/sheets', { preserveScroll: true });
 }
+const opened = ref([]);
+const generating = ref(null);
+const generation = useForm({ due_date: props.today });
+function openGenerate(c) {
+    generation.reset();
+    generation.clearErrors();
+    generating.value = c;
+}
+const generate = () => generation.post(`/payroll-payments/sheets/${generating.value.id}/generate`, { preserveScroll: true, onSuccess: () => (generating.value = null) });
+const reopening = ref(null);
+const reopen = useForm({ reason: '' });
+function openReopen(c) {
+    reopen.reset();
+    reopen.clearErrors();
+    reopening.value = c;
+}
+const submitReopen = () => reopen.post(`/payroll-payments/sheets/${reopening.value.id}/reopen`, { preserveScroll: true, onSuccess: () => (reopening.value = null) });
 // El error es de quien se envió en esa posición, aunque después cambien los montos y con ellos la lista
 const rowError = (l) => {
     const i = grid.rows.findIndex((r) => r.employee_id === l.employee_id);
@@ -120,14 +147,14 @@ const setPeriod = (y, m) => go(`${y}-${m}`);
         <header class="page-head">
             <div class="page-head-text">
                 <h1 class="page-title">Pagos de RRHH</h1>
-                <p class="page-subtitle">Importa la planilla del periodo: cada colaborador (por DNI) pasa a Tesorería como una orden de pago, a la cuenta verificada de su legajo.</p>
+                <p class="page-subtitle">Prepara la planilla o impórtala, haz el corte y genera los pagos: cada colaborador pasa a Tesorería como una orden de pago, a la cuenta verificada de su legajo.</p>
             </div>
             <div class="page-actions">
                 <Link v-if="can.employees" href="/employees" class="btn btn-light border"><i class="bi bi-people me-1"></i>Colaboradores</Link>
                 <a v-if="can.employees" :href="`/finance-reports/employees?from=${today}&to=${today}&regime=all`" class="btn btn-light border" title="Listado de colaboradores en Excel (Crcolaboradores)"><i class="bi bi-printer me-1"></i>Reportes</a>
                 <Link v-if="can.requisitions" href="/requisitions?kind=payment" class="btn btn-light border"><i class="bi bi-journal-text me-1"></i>Requerimientos</Link>
                 <Link v-if="can.requisitions" href="/requisitions/create?kind=SEGUROS" class="btn btn-light border" title="Seguros y otros pagos: sin productos ni cotización"><i class="bi bi-plus-lg me-1"></i>Requerimiento de pago</Link>
-                <button type="button" class="btn btn-primary" @click="open"><i class="bi bi-file-earmark-spreadsheet me-1"></i>Planilla</button>
+                <button type="button" class="btn btn-primary" @click="open"><i class="bi bi-file-earmark-spreadsheet me-1"></i>Importar planilla</button>
             </div>
         </header>
 
@@ -185,15 +212,45 @@ const setPeriod = (y, m) => go(`${y}-${m}`);
             </div>
         </div>
 
-                <section v-if="lines.length" class="surface mb-3">
-                    <div class="surface-toolbar">
+                <!-- Cortes del periodo: cerrados, con quién y cuándo -->
+                <section v-for="c in cuts" :key="c.id" class="surface mb-3">
+                    <div class="surface-toolbar flex-wrap">
                         <div>
-                            <span class="small fw-semibold">Personal sin pago de {{ concepts[concept] }} en {{ period }} ({{ lines.length }})</span>
-                            <div class="cell-sub">Monto del periodo anterior; corrige lo que cambie. Banco, cuenta y CCI en blanco dejan los del legajo; lo que escribas se guarda en el legajo verificado por RRHH.</div>
+                            <span class="small fw-semibold">Corte N.º {{ c.number }} · {{ c.rows.length }} colaborador(es) · {{ money(c.total) }}</span>
+                            <span class="status-pill ms-2" :class="c.status === 'cut' ? 'tone-amber' : 'tone-emerald'">{{ c.status === 'cut' ? 'Cortada' : 'Pagos generados' }}</span>
+                            <div class="cell-sub">Corte: {{ c.cut }}<template v-if="c.generated"> · Pagos: {{ c.generated }}</template></div>
                         </div>
-                        <button type="button" class="btn btn-sm btn-success ms-auto" :disabled="grid.processing || !toGenerate.length" @click="generate">
-                            <span v-if="grid.processing" class="spinner-border spinner-border-sm me-1"></span><i v-else class="bi bi-gear me-1"></i>Generar ({{ toGenerate.length }})
-                        </button>
+                        <div class="ms-auto d-flex flex-wrap gap-2">
+                            <button type="button" class="btn btn-sm btn-light border" :aria-expanded="opened.includes(c.id)" @click="opened = opened.includes(c.id) ? opened.filter((i) => i !== c.id) : [...opened, c.id]">{{ opened.includes(c.id) ? 'Ocultar' : 'Ver detalle' }}</button>
+                            <template v-if="c.status === 'cut' && can.cut">
+                                <button type="button" class="btn btn-sm btn-light border" @click="openReopen(c)"><i class="bi bi-unlock me-1"></i>Reabrir</button>
+                                <button type="button" class="btn btn-sm btn-success" @click="openGenerate(c)"><i class="bi bi-gear me-1"></i>Generar pagos</button>
+                            </template>
+                        </div>
+                    </div>
+                    <div v-if="opened.includes(c.id)" class="table-responsive" style="max-height: 320px">
+                        <table class="table table-sm data-table align-middle mb-0">
+                            <thead><tr><th>Colaborador</th><th>DNI</th><th class="text-end">Monto</th></tr></thead>
+                            <tbody><tr v-for="r in c.rows" :key="r.id"><td>{{ r.employee || '—' }}</td><td>{{ r.dni }}</td><td class="text-end">{{ money(r.amount) }}</td></tr></tbody>
+                        </table>
+                    </div>
+                </section>
+
+                <section v-if="lines.length" class="surface mb-3">
+                    <div class="surface-toolbar flex-wrap">
+                        <div>
+                            <span class="small fw-semibold">Preparar planilla de {{ concepts[concept] }} en {{ period }} ({{ lines.length }})</span>
+                            <span v-if="draft.version" class="status-pill tone-neutral ms-2">Borrador</span>
+                            <div v-if="draft.saved" class="cell-sub">Guardado por {{ draft.saved }}</div>
+                            <div class="cell-sub">Al empezar sale el monto del periodo anterior; corrige lo que cambie. Solo se paga a quien tenga monto. Banco, cuenta y CCI en blanco dejan los del legajo; lo que escribas se guarda en el legajo verificado por RRHH.</div>
+                        </div>
+                        <div class="ms-auto d-flex flex-wrap align-items-center gap-2">
+                            <span class="small text-nowrap">{{ toGenerate.length }} con monto · <strong>{{ money(gridTotal) }}</strong></span>
+                            <button type="button" class="btn btn-sm btn-light border" :disabled="grid.processing" @click="saveSheet(false)"><i class="bi bi-save me-1"></i>Guardar borrador</button>
+                            <button v-if="can.cut" type="button" class="btn btn-sm btn-primary" :disabled="grid.processing || !toGenerate.length" @click="saveSheet(true)">
+                                <span v-if="grid.processing" class="spinner-border spinner-border-sm me-1"></span><i v-else class="bi bi-scissors me-1"></i>Hacer corte
+                            </button>
+                        </div>
                     </div>
                     <div v-if="grid.errors.rows" class="alert alert-danger small m-2 py-2">{{ grid.errors.rows }}</div>
                     <div class="table-responsive" style="max-height: 420px">
@@ -266,7 +323,7 @@ const setPeriod = (y, m) => go(`${y}-${m}`);
                                         <div class="dash-empty">
                                             <span class="dash-empty-icon"><i class="bi bi-people"></i></span>
                                             <p class="dash-empty-title">No hay pagos de RRHH en {{ period }}</p>
-                                            <p class="dash-empty-text">Genera los pagos desde la lista de personal o importa la planilla con el botón «Planilla».</p>
+                                            <p class="dash-empty-text">Prepara la planilla, haz el corte y genera los pagos.</p>
                                         </div>
                                     </td>
                                 </tr>
@@ -288,7 +345,7 @@ const setPeriod = (y, m) => go(`${y}-${m}`);
                 </section>
 
             <AppModal :show="showImport" title="Importar planilla" :busy="form.processing" @close="showImport = false">
-                <template #subtitle>Columnas: DNI, Colaborador y Monto neto a pagar. Todo o nada: si una fila falla no se importa ninguna.
+                <template #subtitle>Columnas: DNI, Colaborador y Monto neto a pagar. Los montos se cargan en el borrador para revisarlos antes del corte. Todo o nada: si una fila falla no se importa ninguna.
                     <a href="/payroll-payments/template" class="text-nowrap"><i class="bi bi-download me-1"></i>Descargar plantilla</a></template>
                     <form id="pp-import-form" class="row g-3" novalidate @submit.prevent="submit">
                             <div class="col-sm-6">
@@ -298,10 +355,6 @@ const setPeriod = (y, m) => go(`${y}-${m}`);
                             <div class="col-sm-6">
                                 <label class="form-label" for="pp-concept">Concepto *</label>
                                 <select id="pp-concept" v-model="form.concept" class="form-select"><option v-for="(label, key) in concepts" :key="key" :value="key">{{ label }}</option></select>
-                            </div>
-                            <div class="col-sm-6">
-                                <label class="form-label" for="pp-due">Fecha de pago *</label>
-                                <input id="pp-due" v-model="form.due_date" type="date" class="form-control" />
                             </div>
                             <div class="col-12">
                                 <label class="form-label" for="pp-file">Archivo (.xlsx, .xls o .csv) *</label>
@@ -317,8 +370,35 @@ const setPeriod = (y, m) => go(`${y}-${m}`);
                 <template #footer>
                     <button type="button" class="btn btn-light border" @click="showImport = false">Cancelar</button>
                     <button type="submit" form="pp-import-form" class="btn btn-primary" :disabled="form.processing || !form.file">
-                        <span v-if="form.processing" class="spinner-border spinner-border-sm me-1"></span>Enviar a Tesorería
+                        <span v-if="form.processing" class="spinner-border spinner-border-sm me-1"></span>Cargar en la planilla
                     </button>
+                </template>
+            </AppModal>
+            <AppModal :show="!!generating" title="Generar pagos" :busy="generation.processing" @close="generating = null">
+                <template v-if="generating">
+                    <p class="mb-3">Corte N.º {{ generating.number }}: {{ generating.rows.length }} pago(s) por <strong>{{ money(generating.total) }}</strong>, con los montos exactos del corte.</p>
+                    <label class="form-label" for="pp-due">Fecha de pago *</label>
+                    <input id="pp-due" v-model="generation.due_date" type="date" class="form-control" :class="{ 'is-invalid': generation.errors.due_date }" />
+                    <div class="invalid-feedback">{{ generation.errors.due_date }}</div>
+                    <div v-if="generation.errors.sheet" class="alert alert-danger small mt-3 mb-0 py-2">
+                        <div class="fw-semibold mb-1">No se generó ningún pago:</div>
+                        <ul class="mb-1 ps-3"><li v-for="(e, i) in generation.errors.sheet.split('\n')" :key="i">{{ e }}</li></ul>
+                        Corrígelo o reabre el corte.
+                    </div>
+                </template>
+                <template #footer>
+                    <button type="button" class="btn btn-light border" @click="generating = null">Cancelar</button>
+                    <button type="button" class="btn btn-success" :disabled="generation.processing || !generation.due_date" @click="generate">Generar pagos</button>
+                </template>
+            </AppModal>
+            <AppModal :show="!!reopening" title="Reabrir corte" :busy="reopen.processing" @close="reopening = null">
+                <p class="mb-3">La planilla vuelve a borrador para corregirla y cortarla de nuevo. Queda registrado quién la reabrió y por qué.</p>
+                <label class="form-label" for="pp-reopen">Motivo *</label>
+                <input id="pp-reopen" v-model="reopen.reason" class="form-control" maxlength="255" :class="{ 'is-invalid': reopen.errors.reason }" />
+                <div class="invalid-feedback">{{ reopen.errors.reason }}</div>
+                <template #footer>
+                    <button type="button" class="btn btn-light border" @click="reopening = null">Cancelar</button>
+                    <button type="button" class="btn btn-primary" :disabled="reopen.processing || !reopen.reason.trim()" @click="submitReopen">Reabrir</button>
                 </template>
             </AppModal>
             <AppModal :show="!!reviewing" title="Revisar cuenta" :busy="accountReview.processing" @close="reviewing = null">

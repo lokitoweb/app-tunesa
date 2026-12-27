@@ -74,6 +74,8 @@ class PanelNavigation
                 ['Finance', 'treasury.view', 'finance-reports.index', [], 'file-earmark-spreadsheet', 'Reportes de finanzas', $request->routeIs('finance-reports.*')],
                 ['Finance', 'fixed_costs.manage', 'fixed-costs.index', [], 'calendar2-range', 'Costos fijos', $request->routeIs('fixed-costs.*')],
                 ['Finance', 'fixed_costs.manage', 'petty-cash.index', [], 'wallet2', 'Caja chica', $request->routeIs('petty-cash.*')],
+                ['Finance', 'petty_cash.authorize', 'petty-cash-approvals.index', [], 'wallet', 'Autorizar caja chica', $request->routeIs('petty-cash-approvals.*'),
+                    fn () => $hasTenant ? \App\Modules\Finance\Models\PettyCashBatch::waitingFor($user) : 0],
                 ['Finance', 'suppliers.view', 'suppliers.index', [], 'truck', 'Proveedores', $request->routeIs('suppliers.*')],
                 ['Finance', 'payroll.payments', 'payroll-payments.index', [], 'people', 'Pagos de RRHH', $request->routeIs('payroll-payments.*')],
                 ['Finance', 'suppliers.view', 'purchases.by-product', [], 'search', 'Compras por producto', $request->routeIs('purchases.*')],

@@ -56,7 +56,7 @@ class PettyCashImportTest extends TestCase
         $this->assertSame(1, PettyCashExpense::withoutGlobalScopes()->count());
 
         $this->actingAs($accountant)->post('/petty-cash/import', ['cash_box' => 'CAJA PASAJES', 'branch_id' => $branch->id, 'file' => $this->xlsx($good)])
-            ->assertSessionHasNoErrors()->assertSessionHas('success', '2 gastos importados (recibos N.º 8 al 9).');
+            ->assertSessionHasNoErrors()->assertSessionHas('success', '2 gastos importados (recibos N.º 8 al 9). Nadie está designado para autorizarlos: asigna un responsable en Autorizar caja chica.');
 
         $rows = PettyCashExpense::withoutGlobalScopes()->where('receipt_number', '>', 7)->orderBy('receipt_number')->get();
         $this->assertSame(['2026-10-15', 'BOLETA', '20123456789', 'LIBRERÍA SUR SAC', 'ADMINISTRACIÓN', '45.50', 'CAJA PASAJES'],
@@ -170,7 +170,7 @@ class PettyCashImportTest extends TestCase
         $preview([['03/08/2026', 'VIATICOS', '', '', '', '', 'Otro', 'NELMER RODRIGUES', 9, '-'], ['03/08/2026', 'VIATICOS', '', '', '', '', 'Otro', 'JUAN DE LA CALLE', 9, '']])
             ->assertJson(['valid' => 2, 'unmatched' => ['responsibles' => [], 'concepts' => []], 'rows' => [['responsible' => 'Nélmer Rodríguez Paz'], ['responsible' => 'JUAN DE LA CALLE']]]);
         $this->actingAs($accountant)->get('/petty-cash?month=2026-08')->assertInertia(fn ($p) => $p->where('import_branch', $trujillo->id)
-            ->where('balances.0.balance', -230.5)->where('expenses.data.0.responsible', 'JUAN DE LA CALLE')->where('expenses.data.0.billed_company', 'TURISMO NEGREIROS S.A'));
+            ->where('balances', [])->where('pending', 230.5)->where('expenses.data.0.responsible', 'JUAN DE LA CALLE')->where('expenses.data.0.billed_company', 'TURISMO NEGREIROS S.A'));
 
         // Al editar: el responsable importado conserva su nombre hasta elegir a un colaborador
         $edit = fn (array $extra) => $this->actingAs($accountant)->post("/petty-cash/{$saved[2]->id}", $extra + ['date' => '2026-08-02', 'branch_id' => $trujillo->id, 'cash_box' => 'CAJA EFECTIVO',

@@ -4,8 +4,10 @@ namespace App\Modules\Finance\Services;
 
 use App\Modules\Core\Models\User;
 use App\Modules\Finance\Models\PaymentInstallment;
+use App\Modules\Finance\Models\PettyCashBatch;
 use App\Modules\Finance\Models\PettyCashExpense;
 use App\Modules\Finance\Notifications\PayrollDeposited;
+use App\Modules\Finance\Notifications\PettyCashBatchNotice;
 use App\Modules\Finance\Notifications\PettyCashRegistered;
 use App\Modules\Finance\Notifications\RequisitionPaid;
 use Illuminate\Support\Collection;
@@ -45,6 +47,13 @@ class PaymentNotices
             ? User::withoutGlobalScopes()->whereIn('id', DB::table('branch_supervisors')->where('branch_id', $e->branch_id)->select('user_id'))->where('status', 'active')->get()
             : collect();
         self::send(self::holders($e->tenant_id, 'fixed_costs.manage')->merge($supervisors), new PettyCashRegistered($e->loadMissing(['branch', 'authorizer'])), $actor);
+    }
+
+    /** Importación de caja chica: por autorizar, a los responsables de su área; ya revisada, a quien la importó */
+    public static function pettyCashBatch(PettyCashBatch $b, User $actor): void
+    {
+        $people = $b->status === 'pending' ? PettyCashBatch::approversFor($b->department_id) : collect([$b->creator])->filter(fn ($u) => $u?->status === 'active');
+        self::send($people, new PettyCashBatchNotice($b->loadMissing(['department', 'branch'])), $actor);
     }
 
     /** Personal activo de la empresa con ese permiso (según sus roles) */

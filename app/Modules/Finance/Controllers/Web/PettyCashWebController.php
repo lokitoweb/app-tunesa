@@ -6,11 +6,14 @@ use App\Modules\Core\Controllers\Controller;
 use App\Modules\Core\Services\AuditLogger;
 use App\Modules\Core\Support\PrivateFile;
 use App\Modules\Core\Models\Branch;
+use App\Modules\Core\Models\Department;
 use App\Modules\Core\Models\User;
+use App\Modules\Finance\Models\PettyCashBatch;
 use App\Modules\Finance\Models\PettyCashConcept;
 use App\Modules\Finance\Models\PettyCashExpense;
 use App\Modules\Finance\Models\Signatory;
 use App\Modules\Finance\Models\Supplier;
+use App\Modules\Finance\Services\PaymentNotices;
 use App\Modules\Finance\Services\PettyCashImport;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
@@ -57,18 +60,20 @@ class PettyCashWebController extends Controller
                 ->through(fn (PettyCashExpense $e) => [
                     ...$e->only(['id', 'receipt_number', 'description', 'category', 'beneficiary', 'document_type', 'document_number', 'ruc', 'cash_box',
                         'branch_id', 'movement', 'expense_type', 'payment_method', 'beneficiary_type', 'employee_id', 'authorized_by_id', 'currency',
-                        'responsible_id', 'responsible_name', 'billed_tenant_id']),
+                        'responsible_id', 'responsible_name', 'billed_tenant_id', 'review_status']),
                     'responsible' => $e->responsible?->full_name ?? $e->responsible_name, 'billed_company' => $e->billedTenant?->company_name,
                     'branch' => $e->branch?->name, 'created_by_name' => $e->creator?->full_name, 'authorized_by_name' => $e->authorizer?->full_name,
                     'amount' => (float) $e->amount, 'date' => $e->date->toDateString(), 'date_label' => $e->date->format('d/m/Y'),
                     'has_voucher' => (bool) $e->voucher_path,
                 ]),
             // Del mes, en soles: los egresos (como antes) y los ingresos aparte
-            'total'      => (float) $query()->where('movement', 'EGRESO')->where('currency', 'PEN')->sum('amount'),
-            'income'     => (float) $query()->where('movement', 'INGRESO')->where('currency', 'PEN')->sum('amount'),
-            'by_box'     => $query()->where('movement', 'EGRESO')->where('currency', 'PEN')->toBase()->selectRaw('cash_box, sum(amount) as total')->groupBy('cash_box')->pluck('total', 'cash_box'),
+            'total'      => (float) $query()->counted()->where('movement', 'EGRESO')->where('currency', 'PEN')->sum('amount'),
+            'income'     => (float) $query()->counted()->where('movement', 'INGRESO')->where('currency', 'PEN')->sum('amount'),
+            // Importado que espera a su responsable: se ve, pero no suma
+            'pending'    => (float) $query()->where('review_status', 'pending')->sum('amount'),
+            'by_box'     => $query()->counted()->where('movement', 'EGRESO')->where('currency', 'PEN')->toBase()->selectRaw('cash_box, sum(amount) as total')->groupBy('cash_box')->pluck('total', 'cash_box'),
             // Saldo disponible de cada agencia y moneda, con todo lo registrado (ingresos − egresos)
-            'balances'   => PettyCashExpense::whereNotNull('branch_id')->toBase()
+            'balances'   => PettyCashExpense::counted()->whereNotNull('branch_id')->toBase()
                 ->selectRaw('branch_id, currency, ' . PettyCashExpense::balanceSql() . ' as balance')->groupBy('branch_id', 'currency')->get()
                 ->map(fn ($b) => ['branch' => $branches->firstWhere('id', $b->branch_id)?->name, 'currency' => $b->currency, 'balance' => round((float) $b->balance, 2)])->values(),
             'filters'    => ['month' => $month, 'box' => $box, 'branch' => $branchId],
@@ -84,6 +89,9 @@ class PettyCashWebController extends Controller
             // Empresas a cuyo nombre puede estar el comprobante: la actual y las demás a las que tiene acceso
             'companies'  => $companies->map(fn ($t) => ['id' => $t->id, 'name' => $t->company_name])->values(),
             'tenant_id'  => current_tenant_id_or_null(),
+            // Área de la importación: define quién la autoriza; se propone la de quien importa
+            'departments' => $departments = Department::where('is_active', true)->orderBy('name')->get(['id', 'name']),
+            'my_department' => $departments->contains('id', $request->user()->department_id) ? $request->user()->department_id : null,
             'employees'  => User::where('status', 'active')->orderBy('first_name')->get(['id', 'first_name', 'last_name', 'document_number'])
                 ->map(fn (User $u) => ['id' => $u->id, 'name' => $u->full_name, 'document' => $u->document_number]),
             // Quién autoriza: los apoderados con autorización de pagos (Firmas), administrables por empresa
@@ -104,7 +112,7 @@ class PettyCashWebController extends Controller
             'created_by'     => $request->user()->id,
         ]));
         $this->audit->log('petty_cash.created', $expense, ['receipt' => $expense->receipt_number, 'amount' => $expense->amount]);
-        \App\Modules\Finance\Services\PaymentNotices::pettyCash($expense, $request->user());
+        PaymentNotices::pettyCash($expense, $request->user());
 
         return back()->with('success', ($expense->movement === 'INGRESO' ? 'Ingreso' : 'Gasto') . " registrado con recibo N.º {$expense->receipt_number}.");
     }
@@ -112,7 +120,13 @@ class PettyCashWebController extends Controller
     public function update(Request $request, int $id): RedirectResponse
     {
         $expense = PettyCashExpense::findOrFail($id);
+        abort_if($expense->review_status === 'rejected', 422, 'Ese movimiento fue rechazado: corrígelo en el Excel y vuelve a importarlo.');
         $data = $this->manual($request, $expense);
+        // Lo que el responsable autorizó no cambia de monto, agencia ni caja después
+        if ($expense->petty_cash_batch_id && $expense->review_status === 'authorized'
+            && (clone $expense)->fill(array_intersect_key($data, array_flip(['amount', 'currency', 'movement', 'branch_id', 'cash_box'])))->isDirty()) {
+            throw ValidationException::withMessages(['amount' => 'Este gasto ya fue autorizado: su monto, moneda, movimiento, agencia y caja no se cambian.']);
+        }
         if ($request->hasFile('voucher')) {
             if ($expense->voucher_path) {
                 Storage::disk(self::DISK)->delete($expense->voucher_path);
@@ -158,9 +172,11 @@ class PettyCashWebController extends Controller
         // sisgere Fcaja_chica: un RUC que no está se consulta en SUNAT (Migo) y se registra como proveedor
         $found = $this->suppliersFromSunat(array_unique(array_filter(array_map(fn ($r) => $r['ruc'] && ! $r['beneficiary'] ? $r['ruc'] : null, $rows))));
 
-        [$first, $last] = DB::transaction(function () use ($rows, $request, $found) {
+        [$first, $last, $batch] = DB::transaction(function () use ($rows, $request, $found) {
             $next = $this->nextReceipt();
             $first = $next;
+            $batch = PettyCashBatch::create(['department_id' => $request->integer('department_id') ?: null, 'branch_id' => $request->integer('branch_id'), 'cash_box' => $request->input('cash_box'),
+                'file_name' => Str::limit($request->file('file')->getClientOriginalName(), 150, ''), 'created_by' => $request->user()->id]);
             foreach ($found as $ruc => $data) {
                 $found[$ruc] = Supplier::withTrashed()->where('ruc', $ruc)->value('name')
                     ?? Supplier::create(['ruc' => $ruc, 'name' => $data['name'], 'address' => mb_substr($data['address'], 0, 100) ?: null,
@@ -169,14 +185,19 @@ class PettyCashWebController extends Controller
             foreach ($rows as $row) {
                 $row['beneficiary'] ??= isset($found[$row['ruc']]) ? Str::limit($found[$row['ruc']], 150, '') : null;
                 $row['category'] = PettyCashConcept::remember($row['category'], $row['expense_type']);
-                PettyCashExpense::create($row + ['receipt_number' => $next++, 'created_by' => $request->user()->id]);
+                PettyCashExpense::create($row + ['receipt_number' => $next++, 'created_by' => $request->user()->id, 'petty_cash_batch_id' => $batch->id, 'review_status' => 'pending']);
             }
 
-            return [$first, $next - 1];
+            return [$first, $next - 1, $batch->refresh()];
         });
-        $this->audit->log('petty_cash.imported', null, ['rows' => count($rows), 'receipts' => "{$first}-{$last}", 'cash_box' => $request->input('cash_box')]);
+        $this->audit->log('petty_cash.imported', $batch, ['rows' => count($rows), 'receipts' => "{$first}-{$last}", 'cash_box' => $request->input('cash_box')]);
 
-        return back()->with('success', count($rows) . " gastos importados (recibos N.º {$first} al {$last}).");
+        PaymentNotices::pettyCashBatch($batch, $request->user());
+        $people = PettyCashBatch::approversFor($batch->department_id)->pluck('full_name')->implode(', ');
+
+        return back()->with('success', count($rows) . " gastos importados (recibos N.º {$first} al {$last}). " . ($people
+            ? "Suman al saldo cuando los autorice {$people}."
+            : 'Nadie está designado para autorizarlos: asigna un responsable en Autorizar caja chica.'));
     }
 
     /**
@@ -221,9 +242,10 @@ class PettyCashWebController extends Controller
             'cash_box' => ['required', Rule::in(PettyCashExpense::CASH_BOXES)],
             'branch_id' => ['required', Rule::exists('branches', 'id')->where('tenant_id', current_tenant_id_or_null())],
             'billed_tenant_id' => ['nullable', Rule::in($companies->pluck('id')->all())],
+            'department_id' => [Rule::requiredIf(fn () => Department::where('is_active', true)->exists()), 'nullable', Rule::exists('departments', 'id')->where('tenant_id', current_tenant_id_or_null())],
             // Lo elegido en la revisión: {"responsibles": {nombre: id | "externo"}, "concepts": {concepto: tipo de gasto}}
             'choices'  => ['nullable', 'json', 'max:60000'],
-        ], ['file.mimes' => 'Sube la plantilla en Excel (.xlsx, .xls) o CSV.'], ['file' => 'el archivo', 'cash_box' => 'la caja', 'branch_id' => 'la agencia', 'billed_tenant_id' => 'la empresa facturada']);
+        ], ['file.mimes' => 'Sube la plantilla en Excel (.xlsx, .xls) o CSV.'], ['file' => 'el archivo', 'cash_box' => 'la caja', 'branch_id' => 'la agencia', 'billed_tenant_id' => 'la empresa facturada', 'department_id' => 'el área']);
 
         try {
             $rows = PettyCashImport::rows($request->file('file')->getRealPath());
@@ -248,8 +270,8 @@ class PettyCashWebController extends Controller
         [$rows, $pending, $unmatched] = $this->resolve($rows, $request, $companies);
         $errors = [];
         $key = fn ($r) => Str::upper("{$r['document_type']}|{$r['document_number']}|{$r['ruc']}");
-        // Comprobantes ya registrados en la empresa, en una sola consulta
-        $seen = PettyCashExpense::whereIn('document_number', array_filter(array_column($rows, 'document_number')))
+        // Comprobantes ya registrados en la empresa, en una sola consulta; los de una importación rechazada se pueden volver a subir
+        $seen = PettyCashExpense::where('review_status', '!=', 'rejected')->whereIn('document_number', array_filter(array_column($rows, 'document_number')))
             ->get(['document_type', 'document_number', 'ruc'])->mapWithKeys(fn ($e) => [$key($e) => true])->all();
         foreach ($rows as $line => &$row) {
             $row['cash_box'] = $request->input('cash_box');
@@ -422,7 +444,7 @@ class PettyCashWebController extends Controller
             $data['document_number'] = null;
         } else {
             // El mismo comprobante del mismo emisor no se registra dos veces
-            $duplicate = PettyCashExpense::where('document_type', $data['document_type'])->where('document_number', $data['document_number'])
+            $duplicate = PettyCashExpense::where('review_status', '!=', 'rejected')->where('document_type', $data['document_type'])->where('document_number', $data['document_number'])
                 ->where('ruc', $data['ruc'] ?? null)->when($current, fn ($q) => $q->whereKeyNot($current->id))->value('receipt_number');
             if ($duplicate) {
                 throw ValidationException::withMessages(['document_number' => "Ese comprobante ya está registrado (recibo N.º {$duplicate})."]);

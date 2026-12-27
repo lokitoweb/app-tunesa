@@ -12,6 +12,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
 use Tests\Feature\Concerns\CreatesTenants;
+use Tests\Feature\Concerns\CutsPayroll;
 use Tests\TestCase;
 
 /**
@@ -20,7 +21,7 @@ use Tests\TestCase;
  */
 class PaymentRequisitionTest extends TestCase
 {
-    use CreatesTenants, RefreshDatabase;
+    use CreatesTenants, CutsPayroll, RefreshDatabase;
 
     private function payload(array $extra = []): array
     {
@@ -115,11 +116,11 @@ class PaymentRequisitionTest extends TestCase
         $gina = $this->makeUser($acme, 'employee', ['document_number' => '45871237', 'first_name' => 'Gina']);
         EmployeeProfile::withoutGlobalScopes()->create(['tenant_id' => $acme->id, 'user_id' => $fidel->id, 'bank_name' => 'BCP', 'bank_account_number' => '19145871236', 'payment_info_status' => 'pending']);
         $row = fn ($p, $id) => collect($p)->firstWhere('employee_id', $id);
-        $generate = fn (array $rows) => $this->actingAs($hr)->post('/payroll-payments/generate', ['period' => '2026-11', 'concept' => 'HABERES', 'rows' => $rows]);
+        $cut = fn (array $rows) => $this->cutSheet($hr, '2026-11', $rows);
 
         $this->actingAs($hr)->get('/payroll-payments?period=2026-11')->assertInertia(fn ($p) => $p->where('can.verify', true)
             ->where('staff', fn ($s) => $row($s, $fidel->id)['account_status'] === 'pending' && $row($s, $gina->id)['account_status'] === 'none'));
-        $generate([['employee_id' => $fidel->id, 'amount' => 100]])->assertSessionHasErrors('rows.0.employee_id');
+        $cut([['employee_id' => $fidel->id, 'amount' => 100]])->assertSessionHasErrors('rows.0.employee_id');
 
         // Contabilidad genera pagos pero no aprueba cuentas
         $this->actingAs($accountant)->get('/payroll-payments?period=2026-11')->assertInertia(fn ($p) => $p->where('can.verify', false));
@@ -128,10 +129,12 @@ class PaymentRequisitionTest extends TestCase
         $this->actingAs($hr)->post("/employees/{$fidel->id}/file/payment-review", ['decision' => 'verified'])->assertSessionHasNoErrors();
         $this->get('/payroll-payments?period=2026-11')->assertInertia(fn ($p) => $p
             ->where('staff', fn ($s) => $row($s, $fidel->id)['account_status'] === 'verified' && str_contains($row($s, $fidel->id)['reviewed'], $hr->full_name)));
-        $generate([['employee_id' => $fidel->id, 'amount' => 100]])->assertSessionHasNoErrors();
+        $cut([['employee_id' => $fidel->id, 'amount' => 100]])->assertSessionHasNoErrors();
 
         // Cuenta escrita por RR. HH. en la grilla: vale aunque el legajo no tenga AFP u ONP
-        $generate([['employee_id' => $gina->id, 'amount' => 100, 'bank_name' => 'BCP', 'bank_account_number' => '19145871237']])->assertSessionHasNoErrors();
+        $this->generateSheet($hr, '2026-11')->assertSessionHasNoErrors();
+        $cut([['employee_id' => $gina->id, 'amount' => 100, 'bank_name' => 'BCP', 'bank_account_number' => '19145871237']])->assertSessionHasNoErrors();
+        $this->generateSheet($hr, '2026-11')->assertSessionHasNoErrors();
         $this->assertSame('verified', EmployeeProfile::withoutGlobalScopes()->where('user_id', $gina->id)->value('payment_info_status'));
         $this->assertSame(2, Requisition::withoutGlobalScopes()->where('payroll_period', '2026-11')->count());
     }

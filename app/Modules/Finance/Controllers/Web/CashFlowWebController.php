@@ -65,7 +65,7 @@ class CashFlowWebController extends Controller
             ->selectRaw('classification as concept, substr(date, 1, 7) as month, sum(amount) as total')->groupBy('concept', 'month')->toBase()->get(), 'Costos fijos');
 
         if ($currency === 'PEN') { // caja chica siempre en soles
-            $collect($actual, PettyCashExpense::whereBetween('date', [$start, $end])
+            $collect($actual, PettyCashExpense::counted()->whereBetween('date', [$start, $end])
                 ->selectRaw('cash_box as concept, substr(date, 1, 7) as month, sum(amount) as total')->groupBy('concept', 'month')->toBase()->get(), 'Caja chica');
         }
 

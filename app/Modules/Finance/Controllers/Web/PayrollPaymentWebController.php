@@ -7,8 +7,9 @@ use App\Modules\Core\Models\User;
 use App\Modules\Core\Services\AuditLogger;
 use App\Modules\Core\Services\TenantContext;
 use App\Modules\Core\Support\SpreadsheetRows;
+use App\Modules\Finance\Models\PayrollSheet;
+use App\Modules\Finance\Models\PayrollSheetRow;
 use App\Modules\Finance\Models\Requisition;
-use App\Modules\Finance\Services\PayrollPaymentIssuer;
 use App\Modules\Finance\Services\PettyCashImport;
 use App\Modules\HR\Models\EmployeeProfile;
 use Illuminate\Http\RedirectResponse;
@@ -21,15 +22,14 @@ use Inertia\Response;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 /**
- * Pagos de RRHH (FrmIplanilla + FrmRegrrhh). La planilla del periodo se importa desde Excel
- * y cada colaborador (por DNI) queda como una orden de pago PL-… en Tesorería: misma
- * programación, autorización de la persona designada, voucher y amortización que el resto.
+ * Pagos de RRHH (FrmIplanilla + FrmRegrrhh). La planilla del periodo se prepara en la grilla o se carga desde
+ * Excel, se corta (PayrollSheetWebController) y cada colaborador queda como una orden de pago PL-… en Tesorería:
+ * misma programación, autorización de la persona designada, voucher y amortización que el resto.
  * Se paga a la cuenta verificada de su legajo (la CTS para el concepto CTS).
  *
  * Grilla del periodo (informe Esolutionsnet 12/12/2026, sección 4 y ADJ1): el personal activo que aún no
- * tiene el pago, con el monto del periodo anterior y la cuenta del legajo para editarlos; «Generar» crea
- * las órdenes (y guarda la cuenta en el legajo, verificada por RRHH) y «Programar pago» las deja
- * programadas el mismo día para la autorización de pagos y Tesorería.
+ * tiene el pago, con el monto guardado o el del periodo anterior y la cuenta del legajo para editarlos;
+ * «Programar pago» deja las órdenes programadas el mismo día para la autorización de pagos y Tesorería.
  */
 class PayrollPaymentWebController extends Controller
 {
@@ -41,7 +41,7 @@ class PayrollPaymentWebController extends Controller
         'Monto neto a pagar'  => ['amount', ['monto', 'neto', 'importe']],
     ];
 
-    public function __construct(private readonly AuditLogger $audit, private readonly PayrollPaymentIssuer $issuer) {}
+    public function __construct(private readonly AuditLogger $audit) {}
 
     public function index(Request $request): Response
     {
@@ -49,6 +49,10 @@ class PayrollPaymentWebController extends Controller
         $concept = array_key_exists((string) $request->query('concept'), Requisition::PAYROLL_CONCEPTS) ? $request->query('concept') : 'HABERES';
 
         $user = $request->user();
+        $sheets = PayrollSheet::of($period, $concept)->with(['rows.employee:id,first_name,last_name,document_number', 'saver:id,first_name,last_name',
+            'cutter:id,first_name,last_name', 'generator:id,first_name,last_name'])->orderBy('number')->get();
+        $draft = $sheets->firstWhere('status', 'draft');
+        $stamp = fn ($who, $at) => $at ? trim($who?->full_name . ' · ' . $at->timezone(tenant_timezone())->format('d/m/Y H:i'), ' ·') : null;
         // Cuenta completa para quien opera con ella, enmascarada para el resto (misma regla que Tesorería)
         $mask = fn (?string $n) => EmployeeProfile::accountFor($n, $user);
         $payments = Requisition::with(['employee:id,first_name,last_name,document_number,position,scope_branch_id,email', 'employee.profile',
@@ -99,17 +103,24 @@ class PayrollPaymentWebController extends Controller
             'totals'   => $payments->groupBy('concept')->map(fn ($g) => ['count' => $g->count(), 'total' => round($g->sum('amount'), 2), 'paid' => round($g->sum('paid'), 2)]),
             'missing'  => $missing,
             'concept'  => $concept,
-            'staff'    => $this->staff($period, $concept, $user),
+            'staff'    => $this->staff($period, $concept, $user, $draft, propose: $sheets->isEmpty()),
+            // Borrador que se está preparando y cortes del periodo y concepto, con quién y cuándo
+            'draft'    => ['version' => $draft?->version ?? 0, 'saved' => $draft?->version ? $stamp($draft->saver, $draft->updated_at) : null],
+            'cuts'     => $sheets->where('status', '!=', 'draft')->map(fn (PayrollSheet $s) => [
+                'id' => $s->id, 'number' => $s->number, 'status' => $s->status, 'cut' => $stamp($s->cutter, $s->cut_at), 'generated' => $stamp($s->generator, $s->generated_at),
+                'total' => round((float) $s->rows->sum('amount'), 2),
+                'rows' => $s->rows->map(fn (PayrollSheetRow $r) => ['id' => $r->id, 'employee' => $r->employee?->full_name, 'dni' => $r->employee?->document_number, 'amount' => (float) $r->amount]),
+            ])->values(),
             'concepts' => Requisition::PAYROLL_CONCEPTS,
             'periods'  => Requisition::whereNotNull('payroll_concept')->distinct()->orderByDesc('payroll_period')->limit(24)->pluck('payroll_period'),
             'today'    => now(tenant_timezone())->toDateString(),
             'can'      => ['employees' => $user->hasPermission('users.manage'), 'requisitions' => $user->hasPermission('requisitions.create'), 'treasury' => $user->hasPermission('treasury.view'),
                 // Aprobar la cuenta es de RR. HH.: mismo permiso y ruta que en el legajo
-                'verify' => $user->hasPermission('profiles.manage')],
+                'verify' => $user->hasPermission('profiles.manage'), 'cut' => $user->hasPermission('payroll.cut')],
         ]);
     }
 
-    /** Importa la planilla del periodo: todo o nada, colaboradores por DNI, sin pagar dos veces */
+    /** Carga los montos del Excel en el borrador del periodo: todo o nada, colaboradores por DNI. No genera pagos: eso pasa por el corte */
     public function import(Request $request): RedirectResponse
     {
         $tenant = app(TenantContext::class)->getOrNull();
@@ -118,9 +129,8 @@ class PayrollPaymentWebController extends Controller
             'file'     => ['required', 'file', 'mimes:xlsx,xls,csv,txt', 'max:5120'],
             'period'   => ['required', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'],
             'concept'  => ['required', Rule::in(array_keys(Requisition::PAYROLL_CONCEPTS))],
-            'due_date' => ['required', 'date'],
         ], ['file.mimes' => 'Sube la planilla en Excel (.xlsx, .xls) o CSV.', 'period.regex' => 'El periodo no es válido.'],
-            ['file' => 'el archivo', 'period' => 'el periodo', 'concept' => 'el concepto', 'due_date' => 'la fecha de pago']);
+            ['file' => 'el archivo', 'period' => 'el periodo', 'concept' => 'el concepto']);
 
         try {
             $rows = SpreadsheetRows::read($request->file('file')->getRealPath(), self::COLUMNS);
@@ -136,9 +146,10 @@ class PayrollPaymentWebController extends Controller
 
         // Colaboradores por DNI y pagos ya emitidos del periodo/concepto, en dos consultas
         $dnis = array_map(fn ($r) => trim((string) ($r['dni'] ?? '')), $rows);
-        $employees = User::with(['profile', 'primaryBranch', 'assignedBranch'])->whereIn('document_number', array_filter($dnis))->get()->keyBy('document_number');
+        $employees = User::whereIn('document_number', array_filter($dnis))->get()->keyBy('document_number');
         // withTrashed: el índice único (empresa, colaborador, periodo, concepto) también cuenta los eliminados
         $already = Requisition::withTrashed()->where(['payroll_period' => $data['period'], 'payroll_concept' => $data['concept']])->pluck('employee_id')->flip();
+        $waiting = PayrollSheet::cutEmployees($data['period'], $data['concept'])->pluck('employee_id')->flip();
         $liquidation = $data['concept'] === 'LIQUIDACION';
 
         $errors = [];
@@ -155,9 +166,9 @@ class PayrollPaymentWebController extends Controller
                 ! $liquidation && $employee->status !== 'active'     => "{$employee->full_name} no está activo (usa el concepto Liquidación)",
                 ! is_numeric($amount) || (float) $amount <= 0        => 'el monto debe ser mayor a cero',
                 isset($already[$employee->id])                       => "{$employee->full_name} ya tiene este pago en el periodo",
+                isset($waiting[$employee->id])                       => "{$employee->full_name} ya está en un corte por generar",
                 default                                              => null,
             };
-            $error ??= $this->issuer->accountError($employee, $data['concept']);
             $seen[$dni] = true;
             if ($error) {
                 $errors[] = "Fila {$line}: {$error}.";
@@ -166,39 +177,40 @@ class PayrollPaymentWebController extends Controller
                 }
                 continue;
             }
-            $valid[] = [$employee, round((float) $amount, 2)];
+            $valid[$employee->id] = round((float) $amount, 2);
         }
         if ($errors) {
             throw ValidationException::withMessages(['file' => implode("\n", $errors)]); // Inertia envía un mensaje por campo
         }
 
-        $hr = $request->user();
-        $label = Requisition::PAYROLL_CONCEPTS[$data['concept']];
-        $total = DB::transaction(function () use ($valid, $tenant, $data, $hr) {
-            $sum = 0;
-            foreach ($valid as [$employee, $amount]) {
-                $this->issuer->issue($tenant, $employee, $amount, $data['period'], $data['concept'], $data['due_date'], $hr);
-                $sum += $amount;
-            }
+        $sheet = DB::transaction(function () use ($valid, $data, $request) {
+            $sheet = PayrollSheet::draftFor($data['period'], $data['concept']);
+            $sheet->rows()->whereIn('employee_id', array_keys($valid))->delete(); // el Excel manda sobre lo que tenían esas personas
+            $sheet->rows()->createMany(array_map(fn ($id, $amount) => ['employee_id' => $id, 'amount' => $amount], array_keys($valid), $valid));
+            $sheet->update(['version' => $sheet->version + 1, 'saved_by' => $request->user()->id]);
 
-            return round($sum, 2);
+            return $sheet;
         });
-        $this->audit->log('payroll.imported', null, ['period' => $data['period'], 'concept' => $data['concept'], 'rows' => count($valid), 'total' => $total]);
+        $total = round(array_sum($valid), 2);
+        $this->audit->log('payroll.imported', $sheet, ['period' => $data['period'], 'concept' => $data['concept'], 'rows' => count($valid), 'total' => $total]);
 
-        return redirect()->route('payroll-payments.index', ['period' => $data['period']])
-            ->with('success', count($valid) . " pagos de {$label} enviados a Tesorería por S/ " . number_format($total, 2) . '.');
+        return redirect()->route('payroll-payments.index', ['period' => $data['period'], 'concept' => $data['concept']])
+            ->with('success', count($valid) . ' montos de ' . Requisition::PAYROLL_CONCEPTS[$data['concept']] . ' cargados en la planilla por S/ ' . number_format($total, 2) . '. Revísalos y haz el corte.');
     }
 
     /**
-     * Personal activo sin el pago del periodo y concepto («Mostrar personal» de ADJ1): monto del último periodo
-     * pagado con ese concepto (si no, el sueldo base) y la cuenta del legajo, para editarlos antes de generar.
+     * Personal activo sin el pago del periodo y concepto («Mostrar personal» de ADJ1), y quien esté en el borrador
+     * (liquidaciones de cesados): el monto guardado y la cuenta del legajo, para editarlos antes del corte. Solo al empezar la
+     * planilla ($propose) se sugiere el monto del último periodo con ese concepto o el sueldo base: después de guardar, importar
+     * o cortar, quien no tiene monto queda en blanco para que nadie se cuele en un pago.
      */
-    private function staff(string $period, string $concept, User $viewer): array
+    private function staff(string $period, string $concept, User $viewer, ?PayrollSheet $draft, bool $propose): array
     {
+        $saved = $draft ? $draft->rows->pluck('amount', 'employee_id') : collect();
         $done = Requisition::withTrashed()->where(['payroll_period' => $period, 'payroll_concept' => $concept])->pluck('employee_id');
         $employees = User::with(['profile', 'primaryBranch:branches.id,name,city', 'assignedBranch:id,name,city'])
-            ->where('status', 'active')->whereNotIn('role', ['super_admin'])->whereNotNull('document_number')
-            ->whereNotIn('id', $done)->orderBy('first_name')->orderBy('last_name')->limit(self::MAX_ROWS)->get();
+            ->where(fn ($q) => $q->where('status', 'active')->orWhereIn('id', $saved->keys()))->whereNotIn('role', ['super_admin'])->whereNotNull('document_number')
+            ->whereNotIn('id', $done)->whereNotIn('id', PayrollSheet::cutEmployees($period, $concept))->orderBy('first_name')->orderBy('last_name')->limit(self::MAX_ROWS)->get();
         // Último monto de ese concepto por colaborador, en una consulta
         $last = Requisition::where('payroll_concept', $concept)->where('payroll_period', '<', $period)->whereIn('employee_id', $employees->modelKeys())
             ->orderBy('payroll_period')->get(['employee_id', 'amount'])->keyBy('employee_id');
@@ -206,7 +218,7 @@ class PayrollPaymentWebController extends Controller
         $reviewers = User::withoutGlobalScopes()->whereIn('id', $employees->pluck('profile.payment_verified_by')->filter()->unique())
             ->get(['id', 'first_name', 'last_name'])->pluck('full_name', 'id');
 
-        return $employees->map(function (User $u) use ($last, $concept, $viewer, $reviewers) {
+        return $employees->map(function (User $u) use ($propose, $saved, $last, $concept, $viewer, $reviewers) {
             $probe = new Requisition(['payroll_concept' => $concept]);
             $probe->setRelation('employee', $u);
             $account = $probe->payrollAccount();
@@ -215,7 +227,12 @@ class PayrollPaymentWebController extends Controller
             return [
                 'employee_id' => $u->id, 'employee' => $u->full_name, 'dni' => $u->document_number, 'email' => $u->email,
                 'branch' => $branch?->name, 'city' => $branch?->city ?: $branch?->name, 'position' => $u->position,
-                'amount' => isset($last[$u->id]) ? (float) $last[$u->id]->amount : ($u->base_salary ? (float) $u->base_salary : null),
+                'amount' => match (true) {
+                    isset($saved[$u->id]) => (float) $saved[$u->id],
+                    ! $propose           => null,
+                    isset($last[$u->id])  => (float) $last[$u->id]->amount,
+                    default               => $u->base_salary ? (float) $u->base_salary : null,
+                },
                 'bank' => $account['bank'], 'account' => EmployeeProfile::accountFor($account['number'], $viewer), 'cci' => EmployeeProfile::accountFor($account['cci'], $viewer),
                 'verified' => $account['verified'],
                 // none | pending | rejected | verified, con quién y cuándo la revisó
@@ -225,88 +242,6 @@ class PayrollPaymentWebController extends Controller
                 'can_verify' => $viewer->canManage($u),
             ];
         })->values()->all();
-    }
-
-    /**
-     * «Generar» (ADJ1, paso 3): una orden PL-… por colaborador con monto. Lo editado en banco, cuenta o CCI se guarda
-     * en su legajo (verificado por RRHH, como al editar la ficha), así el próximo mes ya sale. Todo o nada.
-     */
-    public function generate(Request $request): RedirectResponse
-    {
-        $tenant = app(TenantContext::class)->getOrNull();
-        abort_unless($tenant, 422, 'Elige una empresa.');
-        $data = $request->validate([
-            'period'                     => ['required', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'],
-            'concept'                    => ['required', Rule::in(array_keys(Requisition::PAYROLL_CONCEPTS))],
-            'rows'                       => ['required', 'array', 'min:1', 'max:' . self::MAX_ROWS],
-            'rows.*.employee_id'         => ['required', 'integer', 'distinct'],
-            'rows.*.amount'              => ['required', 'numeric', 'min:0.01', 'max:9999999'],
-            'rows.*.bank_name'           => ['nullable', 'string', 'max:100'],
-            'rows.*.bank_account_number' => ['nullable', 'string', 'regex:/^[0-9\- ]{6,30}$/'],
-            'rows.*.interbank_code'      => ['nullable', 'string', 'regex:/^[0-9\- ]{10,30}$/'],
-        ], ['rows.required' => 'No hay colaboradores con monto para generar.', 'period.regex' => 'El periodo no es válido.',
-            'rows.*.amount.min' => 'El monto debe ser mayor a cero.', 'rows.*.bank_account_number.regex' => 'La cuenta solo lleva números (6 a 30).',
-            'rows.*.interbank_code.regex' => 'El CCI solo lleva números (10 a 30).'],
-            ['rows.*.amount' => 'el monto', 'rows.*.bank_account_number' => 'la cuenta', 'rows.*.interbank_code' => 'el CCI']);
-
-        $employees = User::with(['profile', 'primaryBranch', 'assignedBranch'])->whereIn('id', array_column($data['rows'], 'employee_id'))
-            ->where('status', 'active')->get()->keyBy('id');
-        $hr = $request->user();
-
-        $total = DB::transaction(function () use ($data, $employees, $tenant, $hr) {
-            $errors = [];
-            $sum = 0;
-            foreach ($data['rows'] as $i => $row) {
-                $employee = $employees[$row['employee_id']] ?? null;
-                if (! $employee) {
-                    $errors["rows.{$i}.employee_id"] = 'El colaborador no está activo en la empresa.';
-                    continue;
-                }
-                $this->saveAccount($employee, $row, $hr);
-                $error = $this->issuer->exists($employee, $data['period'], $data['concept'])
-                    ? "{$employee->full_name} ya tiene este pago en el periodo"
-                    : $this->issuer->accountError($employee->load('profile'), $data['concept']);
-                if ($error) {
-                    $errors["rows.{$i}.employee_id"] = ucfirst($error) . '.';
-                    continue;
-                }
-                $this->issuer->issue($tenant, $employee, round((float) $row['amount'], 2), $data['period'], $data['concept'], now(tenant_timezone())->toDateString(), $hr, schedule: false);
-                $sum += (float) $row['amount'];
-            }
-            if ($errors) {
-                throw ValidationException::withMessages($errors); // nada se guarda: ni órdenes ni cuentas
-            }
-
-            return round($sum, 2);
-        });
-        $this->audit->log('payroll.generated', null, ['period' => $data['period'], 'concept' => $data['concept'], 'rows' => count($data['rows']), 'total' => $total]);
-
-        return redirect()->route('payroll-payments.index', ['period' => $data['period'], 'concept' => $data['concept']])
-            ->with('success', count($data['rows']) . ' pagos de ' . Requisition::PAYROLL_CONCEPTS[$data['concept']] . ' generados por S/ ' . number_format($total, 2) . '. Marca a quiénes pagar y programa el pago.');
-    }
-
-    /** Banco, cuenta o CCI editados en la grilla al legajo; en blanco no pisan lo guardado (misma regla que la ficha) */
-    private function saveAccount(User $employee, array $row, User $hr): void
-    {
-        $changes = array_filter([
-            'bank_name'           => trim((string) ($row['bank_name'] ?? '')) ?: null,
-            'bank_account_number' => preg_replace('/\D/', '', (string) ($row['bank_account_number'] ?? '')) ?: null,
-            'interbank_code'      => preg_replace('/\D/', '', (string) ($row['interbank_code'] ?? '')) ?: null,
-        ]);
-        if (! $changes) {
-            return;
-        }
-        $profile = EmployeeProfile::firstOrNew(['user_id' => $employee->id]);
-        $profile->fill($changes + ['tenant_id' => $employee->tenant_id]);
-        if ($profile->isDirty(array_keys($changes))) {
-            $profile->fill([
-                // Para depositar basta banco y cuenta: sin AFP u ONP en el legajo la cuenta que escribe RR. HH. igual vale
-                'payment_info_status' => $profile->bank_name && $profile->bank_account_number ? 'verified' : 'incomplete',
-                'payment_info_updated_at' => now(), 'payment_verified_by' => $hr->id, 'payment_verified_at' => now(),
-            ]);
-            $this->audit->saveWithAudit('profile.updated_by_hr', $profile, ['name' => $employee->full_name, 'source' => 'planilla de pagos']);
-        }
-        $employee->setRelation('profile', $profile);
     }
 
     /**

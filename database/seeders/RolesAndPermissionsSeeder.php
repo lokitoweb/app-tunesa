@@ -127,13 +127,16 @@ class RolesAndPermissionsSeeder extends Seeder
         'inventory.manage'        => ['Almacén: recibir OC, entradas, salidas y kardex', 'finance'],
         'fuel.manage'             => ['Registrar cargas de combustible por vehículo', 'finance'],
         'signatories.manage'      => ['Designar apoderados, sus firmas y quién autoriza pagos', 'finance'],
-        'payroll.payments'        => ['Importar la planilla y enviar los pagos de RRHH a Tesorería', 'payslips'],
+        // Con responsables designados por área (Autorizar caja chica), solo ellos autorizan
+        'petty_cash.authorize'    => ['Autorizar o rechazar la caja chica importada', 'finance'],
+        'payroll.payments'        => ['Preparar la planilla y programar los pagos de RRHH', 'payslips'],
+        'payroll.cut'             => ['Hacer el corte de la planilla, reabrirlo y generar los pagos', 'payslips'],
     ];
 
     /** Permisos de compras y tesorería, para restarlos de los roles con '*' */
     public const FINANCE = [
         'suppliers.view', 'suppliers.manage', 'requisitions.create', 'requisitions.app', 'requisitions.view_all', 'requisitions.approve',
-        'purchasing.manage', 'treasury.view', 'treasury.pay', 'fixed_costs.manage',
+        'purchasing.manage', 'treasury.view', 'treasury.pay', 'fixed_costs.manage', 'petty_cash.authorize',
     ];
 
     /** slug del rol => [nombre, descripción, permisos ('*' = todos)] */
@@ -154,7 +157,7 @@ class RolesAndPermissionsSeeder extends Seeder
             'Gestiona colaboradores, turnos, solicitudes y nómina.',
             ['*', '-tenants.manage', '-tenants.branding', '-company.configure', '-audit.view', '-roles.manage',
                 '-suppliers.manage', '-requisitions.view_all', '-requisitions.approve', '-purchasing.manage',
-                '-treasury.view', '-treasury.pay', '-fixed_costs.manage',
+                '-treasury.view', '-treasury.pay', '-fixed_costs.manage', '-petty_cash.authorize',
                 '-fleet.manage', '-inventory.manage', '-fuel.manage', '-signatories.manage', '-employees.delete'],
         ],
         Role::MANAGER => [
@@ -167,7 +170,7 @@ class RolesAndPermissionsSeeder extends Seeder
                 'attendance.mark_without_selfie',
                 'dashboard.view', 'reports.view', 'reports.export', 'expirations.view',
                 'leave.request', 'leave.approve_team', 'leave.approve_all',
-                'suppliers.view', 'requisitions.create', 'requisitions.app', 'requisitions.view_all', 'requisitions.approve', 'treasury.view',
+                'suppliers.view', 'requisitions.create', 'requisitions.app', 'requisitions.view_all', 'requisitions.approve', 'petty_cash.authorize', 'treasury.view',
                 'payslips.view_own', 'profile.manage_own', 'training.view_own',
                 'benefits.view_own', 'birthdays.view', 'company_docs.view_own', 'announcements.view_own',
             ],
@@ -180,7 +183,7 @@ class RolesAndPermissionsSeeder extends Seeder
                 'attendance.mark', 'attendance.web_punch', 'attendance.mark_without_selfie', 'attendance.view_own', 'shifts.view_own',
                 'dashboard.view', 'reports.view', 'reports.export',
                 'payslips.manage', 'payroll.export',
-                ...self::FINANCE, 'company.document_code', 'fleet.manage', 'inventory.manage', 'fuel.manage', 'payroll.payments',
+                ...self::FINANCE, 'company.document_code', 'fleet.manage', 'inventory.manage', 'fuel.manage', 'payroll.payments', 'payroll.cut',
                 'leave.request', 'payslips.view_own', 'profile.manage_own', 'training.view_own',
                 'benefits.view_own', 'birthdays.view', 'company_docs.view_own', 'announcements.view_own',
             ],

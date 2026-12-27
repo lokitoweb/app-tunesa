@@ -37,7 +37,7 @@ class SignatoryWebController extends Controller
                     'has_signature' => (bool) $s->signature_path,
                 ]),
             'express_limit' => current_tenant_id_or_null() ? Requisition::expressLimit(Tenant::find(current_tenant_id_or_null())) : null,
-            'users' => $this->eligible()->whereNotIn('id', Signatory::pluck('user_id'))
+            'users' => self::eligible()->whereNotIn('id', Signatory::pluck('user_id'))
                 ->orderBy('first_name')->limit(1000)->get(['id', 'first_name', 'last_name', 'document_number'])
                 ->map(fn (User $u) => ['id' => $u->id, 'label' => trim("{$u->full_name} · {$u->document_number}", ' ·')]),
         ]);
@@ -105,7 +105,7 @@ class SignatoryWebController extends Controller
     private const POWERS = ['can_authorize', 'can_approve', 'is_legal_representative'];
 
     /** Personas de la empresa y las de otra del grupo con acceso asignado a esta */
-    private function eligible(): Builder
+    public static function eligible(): Builder
     {
         $tenantId = current_tenant_id_or_null();
 
@@ -126,7 +126,7 @@ class SignatoryWebController extends Controller
     {
         return $request->validate([
             'user_id'       => $creating
-                ? ['required', fn ($attribute, $value, $fail) => $this->eligible()->whereKey($value)->exists() || $fail('Elige una persona activa con acceso a esta empresa.'), Rule::unique('signatories')->where('tenant_id', current_tenant_id_or_null())]
+                ? ['required', fn ($attribute, $value, $fail) => self::eligible()->whereKey($value)->exists() || $fail('Elige una persona activa con acceso a esta empresa.'), Rule::unique('signatories')->where('tenant_id', current_tenant_id_or_null())]
                 : ['prohibited'],
             'position'      => ['required', 'string', 'max:100'],
             'can_authorize' => ['boolean'],

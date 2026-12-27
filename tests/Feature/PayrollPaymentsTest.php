@@ -20,12 +20,13 @@ use Illuminate\Support\Facades\Storage;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use Tests\Feature\Concerns\CreatesTenants;
+use Tests\Feature\Concerns\CutsPayroll;
 use Tests\TestCase;
 
-/** Pagos de RRHH: planilla importada por DNI -> Tesorería (misma autorización, voucher y amortización) */
+/** Pagos de RRHH: planilla importada por DNI -> corte -> Tesorería (misma autorización, voucher y amortización) */
 class PayrollPaymentsTest extends TestCase
 {
-    use CreatesTenants, RefreshDatabase;
+    use CreatesTenants, CutsPayroll, RefreshDatabase;
 
     private function xlsx(array $rows): UploadedFile
     {
@@ -61,16 +62,16 @@ class PayrollPaymentsTest extends TestCase
         Signatory::withoutGlobalScopes()->create(['tenant_id' => $acme->id, 'user_id' => $manager->id, 'position' => 'Gerente', 'can_authorize' => true]);
         $ana = $this->employee($acme, '45871236');
         $luis = $this->employee($acme, '40000002');
-        $this->employee($acme, '40000003', 'pending'); // cuenta sin verificar
+        $pedro = $this->employee($acme, '40000003', 'pending'); // cuenta sin verificar: se avisa al cortar
         $this->employee($other, '40000004');            // otra empresa
         $import = fn (array $rows, array $extra = []) => $this->actingAs($hr)->post('/payroll-payments/import',
-            $extra + ['period' => '2026-10', 'concept' => 'HABERES', 'due_date' => '2026-10-30', 'file' => $this->xlsx($rows)]);
+            $extra + ['period' => '2026-10', 'concept' => 'HABERES', 'file' => $this->xlsx($rows)]);
 
         // Una fila mala: no entra nada y se indica cada fila
         $import([['45871236', 'Ana', 2350.75], ['4000', 'X', 10], ['40000003', 'Pedro', 100], ['40000004', 'Ajeno', 100], ['45871236', 'Ana otra vez', 1], ['40000002', 'Luis', 0]])
             ->assertSessionHasErrors('file');
         $errors = session('errors')->get('file')[0];
-        foreach (['Fila 3: el DNI «4000» debe tener 8 dígitos', 'Fila 4: la cuenta del legajo', 'Fila 5: no hay un colaborador con DNI 40000004', 'Fila 6: el DNI 45871236 está repetido', 'Fila 7: el monto'] as $expected) {
+        foreach (['Fila 3: el DNI «4000» debe tener 8 dígitos', 'Fila 5: no hay un colaborador con DNI 40000004', 'Fila 6: el DNI 45871236 está repetido', 'Fila 7: el monto'] as $expected) {
             $this->assertStringContainsString($expected, $errors);
         }
         $this->assertSame(0, Requisition::withoutGlobalScopes()->whereNotNull('payroll_concept')->count());
@@ -81,6 +82,14 @@ class PayrollPaymentsTest extends TestCase
             'code' => 'RQ-TN-001-000001-' . now()->year, 'requested_at' => now(), 'detail' => 'RQ previo', 'stage' => 'requested']);
 
         $import([['45871236', 'Ana', 2350.75], ['40000002', 'Luis', '1,800.00']])->assertSessionHasNoErrors();
+        // El Excel queda en el borrador: sin corte no hay pagos, y a quien no vino en el Excel no se le propone monto
+        $this->assertSame(0, Requisition::withoutGlobalScopes()->whereNotNull('payroll_concept')->count());
+        $this->get('/payroll-payments?period=2026-10')->assertInertia(fn ($p) => $p->where('draft.version', 1)
+            ->where('staff', fn ($s) => (float) collect($s)->firstWhere('employee_id', $luis->id)['amount'] === 1800.0 && collect($s)->firstWhere('employee_id', $pedro->id)['amount'] === null));
+        $this->cutSheet($hr, '2026-10', [['employee_id' => $ana->id, 'amount' => 2350.75], ['employee_id' => $pedro->id, 'amount' => 100]])->assertSessionHasErrors('rows.1.employee_id');
+        $this->cutSheet($hr, '2026-10')->assertSessionHasNoErrors();
+        $import([['45871236', 'Ana', 1]])->assertSessionHasErrors(['file' => "Fila 2: {$ana->full_name} ya está en un corte por generar."]);
+        $this->generateSheet($hr, '2026-10', extra: ['due_date' => '2026-10-30'])->assertSessionHasNoErrors();
         $payments = Requisition::withoutGlobalScopes()->whereNotNull('payroll_concept')->orderBy('id')->get();
         $this->assertSame(['2350.75', '1800.00'], $payments->pluck('amount')->all());
         $this->assertSame([$ana->id, $luis->id], $payments->pluck('employee_id')->all());
@@ -90,6 +99,9 @@ class PayrollPaymentsTest extends TestCase
         // El mismo periodo y concepto no se paga dos veces; otro concepto sí (CTS a la cuenta CTS)
         $import([['45871236', 'Ana', 2350.75]])->assertSessionHasErrors('file');
         $import([['45871236', 'Ana', 1200]], ['concept' => 'CTS'])->assertSessionHasNoErrors();
+        $this->cutSheet($hr, '2026-10', concept: 'CTS')->assertSessionHasNoErrors();
+        $this->generateSheet($hr, '2026-10', 'CTS')->assertSessionHasNoErrors();
+        $this->post('/payroll-payments/schedule', ['ids' => PaymentInstallment::withoutGlobalScopes()->pluck('id')->all()])->assertSessionHasNoErrors();
         $this->assertSame('89845871236', Requisition::withoutGlobalScopes()->where('payroll_concept', 'CTS')->sole()->payrollAccount()['number']);
 
         // Sueldos fuera de Requerimientos; en la pantalla de RRHH con estado y posibles bajas
@@ -139,8 +151,11 @@ class PayrollPaymentsTest extends TestCase
         $ana->update(['position' => 'CONDUCTOR', 'scope_branch_id' => $trujillo->id]);
         $luis = $this->employee($acme, '40000002');
         $this->employee($other, '40000004'); // otra empresa: ni en la grilla ni en el reporte
-        $this->actingAs($hr)->post('/payroll-payments/import', ['period' => '2026-09', 'concept' => 'HABERES', 'due_date' => '2026-09-30',
+        $this->actingAs($hr)->post('/payroll-payments/import', ['period' => '2026-09', 'concept' => 'HABERES',
             'file' => $this->xlsx([['45871236', 'Ana', 1500], ['40000002', 'Luis', 1000]])])->assertSessionHasNoErrors();
+        $this->cutSheet($hr, '2026-09')->assertSessionHasNoErrors();
+        $this->generateSheet($hr, '2026-09')->assertSessionHasNoErrors();
+        $this->post('/payroll-payments/schedule', ['ids' => PaymentInstallment::withoutGlobalScopes()->pluck('id')->all()])->assertSessionHasNoErrors();
         $first = Requisition::withoutGlobalScopes()->where('employee_id', $ana->id)->sole();
         PaymentInstallment::withoutGlobalScopes()->where('requisition_id', $first->id)->update(['status' => 'paid', 'paid_amount' => 1500, 'paid_at' => '2026-09-30 10:00:00']);
         $first->update(['stage' => 'paid']);
@@ -159,8 +174,10 @@ class PayrollPaymentsTest extends TestCase
         $this->actingAs($hr)->get('/payroll-payments?period=2026-08')->assertInertia(fn ($p) => $p->has('payments', 0)->where('summary.employees', 0));
 
         // Cada empresa tiene su planilla: el mismo periodo en otra empresa no choca ni se suma (el .NET bloqueaba el periodo para todas)
-        $this->actingAs($otherHr)->post('/payroll-payments/import', ['period' => '2026-09', 'concept' => 'HABERES', 'due_date' => '2026-09-30',
+        $this->actingAs($otherHr)->post('/payroll-payments/import', ['period' => '2026-09', 'concept' => 'HABERES',
             'file' => $this->xlsx([['40000004', 'Ajeno', 700]])])->assertSessionHasNoErrors();
+        $this->cutSheet($otherHr, '2026-09')->assertSessionHasNoErrors();
+        $this->generateSheet($otherHr, '2026-09')->assertSessionHasNoErrors();
         $this->actingAs($otherHr)->get('/payroll-payments?period=2026-09')->assertInertia(fn ($p) => $p->has('payments', 1)
             ->where('summary', ['employees' => 1, 'accumulated' => 0, 'to_pay' => 700]));
         $this->actingAs($hr)->get('/payroll-payments?period=2026-09')->assertInertia(fn ($p) => $p->has('payments', 2)->where('summary.accumulated', 1500));
