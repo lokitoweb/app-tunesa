@@ -7,6 +7,7 @@ use App\Modules\Core\Models\Concerns\BelongsToTenant;
 use App\Modules\Core\Models\User;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -19,9 +20,13 @@ class StockMovement extends Model
 {
     use BelongsToTenant;
 
+    /** Cómo sale el bien del almacén (HAL-09) */
+    public const DESTINATIONS = ['operating' => 'Gasto operativo', 'asset' => 'Activo fijo', 'other' => 'Otro gasto'];
+
     protected $fillable = [
         'tenant_id', 'product_id', 'branch_id', 'date', 'type', 'quantity', 'unit_cost', 'total_cost',
         'balance_quantity', 'balance_unit_cost', 'balance_total', 'requisition_id', 'vehicle_id', 'reference', 'notes', 'user_id',
+        'stock_invoice_id', 'requisition_item_id', 'sku', 'brand', 'model', 'destination', 'employee_id', 'department_id',
     ];
 
     protected $casts = [
@@ -47,6 +52,37 @@ class StockMovement extends Model
     public function vehicle(): BelongsTo
     {
         return $this->belongsTo(Vehicle::class);
+    }
+
+    public function invoice(): BelongsTo
+    {
+        return $this->belongsTo(StockInvoice::class, 'stock_invoice_id');
+    }
+
+    /** Quién recibe lo que sale (puede ser de otra empresa del grupo con acceso a esta) */
+    public function employee(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'employee_id')->withoutGlobalScopes();
+    }
+
+    public function department(): BelongsTo
+    {
+        return $this->belongsTo(\App\Modules\Core\Models\Department::class);
+    }
+
+    public function unitsIn(): HasMany
+    {
+        return $this->hasMany(StockUnit::class, 'in_movement_id');
+    }
+
+    public function unitsOut(): HasMany
+    {
+        return $this->hasMany(StockUnit::class, 'out_movement_id');
+    }
+
+    public function assets(): HasMany
+    {
+        return $this->hasMany(FixedAsset::class);
     }
 
     public function user(): BelongsTo

@@ -115,7 +115,7 @@ class QuoteRequestTest extends TestCase
         Product::withoutGlobalScopes()->create(['tenant_id' => $other->id, 'name' => 'Ajeno']);
         app(TenantContext::class)->clear();
         $this->actingAs($this->makeUser(null, 'super_admin'))->get("/requisitions/{$r->id}")
-            ->assertInertia(fn ($p) => $p->has('addresses', 1)->has('suppliers', 2)->has('products', 3)->has('branches', 1));
+            ->assertInertia(fn ($p) => $p->has('addresses', 1)->has('suppliers', 2)->has('products', 3));
         app(TenantContext::class)->clear();
         $this->actingAs($logistics);
 
@@ -164,7 +164,7 @@ class QuoteRequestTest extends TestCase
         [$i15, $i18, $labor] = $r->items()->orderBy('id')->pluck('id')->all();
         $r->items()->whereKey([$i15, $i18])->update(['kind' => 'product']);
         $this->post("/requisitions/{$r->id}/order", $order)->assertSessionHasNoErrors();
-        $receive = fn (array $lines) => $this->post("/inventory/receive/{$r->id}", ['branch_id' => $branch->id, 'date' => now()->toDateString(),
+        $receive = fn (array $lines) => $this->post('/inventory/entries', ['requisition_id' => $r->id, 'with_invoice' => false, 'currency' => 'PEN', 'branch_id' => $branch->id, 'date' => now()->toDateString(),
             'items' => array_map(fn ($l) => ['id' => $l[0], 'quantity' => $l[1], 'unit_cost' => 100], $lines)]);
         $receive([[$labor, 1]])->assertSessionHasErrors('items.0.id');
         $receive([[$i15, 4], [$i18, 2]])->assertSessionHasNoErrors();

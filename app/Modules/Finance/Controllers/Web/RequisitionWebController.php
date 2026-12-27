@@ -170,7 +170,7 @@ class RequisitionWebController extends Controller
     public function show(Request $request, int $id): Response
     {
         $r = $this->visible($request)->with(['items.product', 'quotations.supplier:id,name,ruc', 'supplier:id,name,ruc', 'paymentInstallments.cancellations',
-            'stockMovements.branch:id,name'])->findOrFail($id);
+            'stockMovements.branch:id,name', 'stockMovements.invoice:id,series,number'])->findOrFail($id);
         $user = $request->user();
 
         return Inertia::render('Finance/Pages/Requisitions/Show', [
@@ -218,7 +218,7 @@ class RequisitionWebController extends Controller
                 // Traza: factura, recepción en almacén y pagos (cancelado / amortizado) de esta orden
                 'invoice'      => ['number' => $r->invoice_number, 'date' => $r->invoice_date?->format('d/m/Y'), 'has_file' => (bool) $r->invoice_path],
                 'received_at'  => $r->received_at?->timezone(tenant_timezone())->format('d/m/Y H:i'),
-                'receipts'     => $r->stockMovements->groupBy(fn ($m) => $m->date->format('d/m/Y') . ' · ' . $m->branch?->name)->map->count(),
+                'receipts'     => $r->stockMovements->groupBy(fn ($m) => implode(' · ', array_filter([$m->date->format('d/m/Y'), $m->branch?->name, $m->invoice?->document()])))->map->count(),
                 'payments'     => $r->paymentInstallments->flatMap->cancellations->sortBy('paid_at')->values()->map(fn ($c) => [
                     'id' => $c->id, 'paid_at' => $c->paid_at?->format('d/m/Y'), 'amount' => (float) $c->amount, 'operation' => $c->operation_number,
                     'status' => $c->is_amortization ? 'Pago amortizado' : 'Pago cancelado', 'has_voucher' => (bool) $c->voucher_path,
@@ -253,12 +253,11 @@ class RequisitionWebController extends Controller
                 'purchase' => $user->hasPermission('purchasing.manage'),
                 'items'    => $user->hasPermission('purchasing.manage') && $this->itemsEditable($r),
                 'invoice'  => in_array($r->stage, ['ordered', 'paid'], true) && ! $r->isPayroll() && ($user->hasPermission('purchasing.manage') || $user->hasPermission('treasury.pay')),
-                'receive'  => $r->stage === 'ordered' && $r->purchase_order_number && ! $r->received_at && $user->hasPermission('inventory.manage'),
+                'receive'  => $r->isReceivable() && $user->hasPermission('inventory.manage'),
             ],
             // Para detallar lo que se cotiza y elegir a qué agencia lo entregan
             'products'    => $user->hasPermission('purchasing.manage') ? Product::where('tenant_id', $r->tenant_id)->orderBy('name')->limit(1000)->get(['name', 'unit']) : [],
             'addresses'   => $user->hasPermission('purchasing.manage') ? RequisitionIntake::addresses($r->tenant_id) : [],
-            'branches'    => $user->hasPermission('inventory.manage') ? Branch::where('tenant_id', $r->tenant_id)->orderBy('name')->get(['id', 'name']) : [],
         ]);
     }
 
@@ -539,6 +538,8 @@ class RequisitionWebController extends Controller
             'items.*.id'               => ['required', 'integer', Rule::exists('requisition_items', 'id')->where('requisition_id', $r->id)],
             'items.*.unit_price'       => ['nullable', 'numeric', 'min:0', 'max:999999999'],
             'items.*.discount_percent' => ['nullable', 'numeric', 'min:0', 'max:100'],
+            // Especificación de lo que llegará (HAL-12): el requerimiento pudo pedirlo con su nombre genérico
+            'items.*.detail'           => ['nullable', 'string', 'max:100'],
         ], self::MESSAGES + ['detraction_reason.required_if_accepted' => 'Elige el motivo de la detracción.'], [
             'quotation_id' => 'la cotización', 'first_due_date' => 'el primer vencimiento', 'detraction_reason' => 'el motivo de detracción',
             'schedule.*.due_date' => 'el vencimiento de la cuota :position', 'schedule.*.amount' => 'el monto de la cuota :position',
@@ -548,6 +549,7 @@ class RequisitionWebController extends Controller
         if ($data['type'] === 'purchase' && $r->items->isNotEmpty() && $r->items->every(fn ($i) => $i->kind === 'service')) {
             throw ValidationException::withMessages(['type' => 'Solo hay servicios: emite una orden de servicio (OS).']);
         }
+        $details = collect($data['items'] ?? [])->filter(fn ($l) => array_key_exists('detail', $l))->pluck('detail', 'id')->all();
         $quotation = $r->quotations()->findOrFail($data['quotation_id']);
         // Cotización con precios (informe Esolutionsnet 1.1): la orden los hereda tal cual, sin cambiarlos
         if ($quotation->item_prices) {
@@ -588,7 +590,7 @@ class RequisitionWebController extends Controller
         $schedule = $payable <= 0 ? [] : OrderPricing::installments($payable, (int) $data['installments'], $data['first_due_date'], (int) $data['interval_days'], $data['schedule'] ?? null)
             ?? throw ValidationException::withMessages(['schedule' => 'Las cuotas deben sumar el neto a pagar: ' . FinanceDocumentPdf::money($quotation->currency, $payable) . '.']);
 
-        $number = DB::transaction(function () use ($r, $data, $request, $pricing, $quotation, $total, $orderDiscount, $hasDetraction, $reason, $percent, $detraction, $payable, $schedule, $advances, $advance) {
+        $number = DB::transaction(function () use ($r, $data, $request, $pricing, $quotation, $total, $orderDiscount, $hasDetraction, $reason, $percent, $detraction, $payable, $schedule, $advances, $advance, $details) {
             // Doble clic o dos pestañas: el segundo envío espera al primero y ya no encuentra "quoting"
             // (si no, se emitían dos órdenes con dos juegos de cuotas: la misma deuda pagable dos veces)
             $fresh = Requisition::whereKey($r->id)->lockForUpdate()->first();
@@ -609,6 +611,7 @@ class RequisitionWebController extends Controller
                     $r->items()->whereKey($id)->update(['unit_price' => $price, 'discount_percent' => $discount, 'subtotal' => $subtotal]);
                 }
             }
+            $this->specify($r, $details);
             $column = $data['type'] === 'purchase' ? 'purchase_order_number' : 'service_order_number';
             $prefix = $data['type'] === 'purchase' ? 'OC' : 'OS';
             // OC/OS-[EMPRESA]-[SERIE]-[N]-[AÑO], misma serie (sede) que el requerimiento
@@ -1072,20 +1075,46 @@ class RequisitionWebController extends Controller
     }
 
     /** Reemplaza las líneas; el producto se busca por nombre en la empresa o se crea */
+    /**
+     * Completa el detalle de cada línea al emitir la orden (HAL-12), sin tocar su cantidad ni su precio cotizado:
+     * el producto pasa a ser el de esa medida, con su propio stock, y la línea conserva su nombre genérico.
+     */
+    private function specify(Requisition $r, array $details): void
+    {
+        $changes = [];
+        foreach ($r->items()->with('product')->orderBy('id')->get()->values() as $n => $item) {
+            [$generic, $current] = $item->parts();
+            $detail = trim((string) ($details[$item->id] ?? $current));
+            if ($detail === trim((string) $current)) {
+                continue;
+            }
+            $product = $this->catalogProduct($r, $item->kind, $generic, $detail, $item->product?->unit, "items.{$n}.detail");
+            $changes[] = $item->fullName() . ' → ' . trim("{$generic} {$detail}");
+            $item->update(['product_id' => $product->id, 'detail' => $detail ?: null]);
+        }
+        if ($changes) {
+            $this->audit->log('requisition.items_specified', $r, ['code' => $r->code(), 'changes' => implode(', ', $changes)]);
+        }
+    }
+
+    /** Producto del catálogo para ese nombre y detalle; si no existe, se crea */
+    private function catalogProduct(Requisition $r, string $kind, string $product, ?string $detail, ?string $unit, string $field): Product
+    {
+        $name = RequisitionItem::catalogName($kind, $product, $detail);
+        if (mb_strlen($name) > 100) {
+            throw ValidationException::withMessages([$field => 'El producto con su detalle pasa de 100 caracteres.']);
+        }
+
+        return Product::firstOrCreate(['tenant_id' => $r->tenant_id, 'name' => $name], ['unit' => $unit, 'classification' => $r->classification]);
+    }
+
     private function syncItems(Requisition $r, array $items): void
     {
         $r->items()->delete();
         foreach (array_values($items) as $n => $item) {
             // Sin tipo (Excel): lo dice su unidad de medida
             $kind = $item['kind'] ?? (($item['unit'] ?? null) === 'UNIDAD (SERVICIOS)' ? 'service' : 'product');
-            $name = RequisitionItem::catalogName($kind, $item['product'], $item['detail'] ?? null);
-            if (mb_strlen($name) > 100) {
-                throw ValidationException::withMessages(["items.{$n}.detail" => 'El producto con su detalle pasa de 100 caracteres.']);
-            }
-            $product = Product::firstOrCreate(
-                ['tenant_id' => $r->tenant_id, 'name' => $name],
-                ['unit' => $item['unit'] ?? null, 'classification' => $r->classification],
-            );
+            $product = $this->catalogProduct($r, $kind, $item['product'], $item['detail'] ?? null, $item['unit'] ?? null, "items.{$n}.detail");
             $r->items()->create([
                 'product_id' => $product->id, 'kind' => $kind, 'detail' => filled($item['detail'] ?? null) ? trim($item['detail']) : null, 'quantity' => $item['quantity'], 'justification' => $item['justification'] ?? null,
             ]);

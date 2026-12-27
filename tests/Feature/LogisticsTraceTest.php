@@ -83,12 +83,12 @@ class LogisticsTraceTest extends TestCase
 
         // Almacén: recepción parcial y luego total, con kardex valorizado
         $item = $r->items()->sole();
-        $this->actingAs($logistics)->post("/inventory/receive/{$r->id}", ['branch_id' => $branch->id, 'date' => '2026-10-23', 'items' => [['id' => $item->id, 'quantity' => 5, 'unit_cost' => 300]]])
-            ->assertStatus(422); // más de lo pedido
-        $this->actingAs($logistics)->post("/inventory/receive/{$r->id}", ['branch_id' => $branch->id, 'date' => '2026-10-23', 'items' => [['id' => $item->id, 'quantity' => 1, 'unit_cost' => 300]]])
+        $this->actingAs($logistics)->post('/inventory/entries', ['requisition_id' => $r->id, 'with_invoice' => false, 'currency' => 'PEN', 'branch_id' => $branch->id, 'date' => '2026-10-23', 'items' => [['id' => $item->id, 'quantity' => 5, 'unit_cost' => 300]]])
+            ->assertSessionHasErrors('items.0.quantity'); // más de lo pedido
+        $this->actingAs($logistics)->post('/inventory/entries', ['requisition_id' => $r->id, 'with_invoice' => false, 'currency' => 'PEN', 'branch_id' => $branch->id, 'date' => '2026-10-23', 'items' => [['id' => $item->id, 'quantity' => 1, 'unit_cost' => 300]]])
             ->assertSessionHasNoErrors();
         $this->assertNull($r->fresh()->received_at);
-        $this->actingAs($logistics)->post("/inventory/receive/{$r->id}", ['branch_id' => $branch->id, 'date' => '2026-10-23', 'items' => [['id' => $item->id, 'quantity' => 3, 'unit_cost' => 300]]])
+        $this->actingAs($logistics)->post('/inventory/entries', ['requisition_id' => $r->id, 'with_invoice' => false, 'currency' => 'PEN', 'branch_id' => $branch->id, 'date' => '2026-10-23', 'items' => [['id' => $item->id, 'quantity' => 3, 'unit_cost' => 300]]])
             ->assertSessionHasNoErrors();
         $this->assertNotNull($r->fresh()->received_at);
         $last = StockMovement::withoutGlobalScopes()->latest('id')->first();
@@ -134,16 +134,19 @@ class LogisticsTraceTest extends TestCase
         $branch = $this->makeBranch($acme);
         $product = Product::withoutGlobalScopes()->create(['tenant_id' => $acme->id, 'name' => 'Aceite 15W40', 'unit' => 'GALON']);
         $logistics = $this->makeUser($acme, 'logistics');
-        $move = fn (array $d) => $this->actingAs($logistics)->post('/inventory/movements', $d + ['product_id' => $product->id, 'branch_id' => $branch->id, 'date' => '2026-10-20']);
+        $in = fn (float $q, float $cost) => $this->actingAs($logistics)->post('/inventory/entries', ['with_invoice' => false, 'reference' => 'Saldo inicial', 'currency' => 'PEN', 'branch_id' => $branch->id, 'date' => '2026-10-20',
+            'items' => [['product' => 'ACEITE 15w40', 'quantity' => $q, 'unit_cost' => $cost]]]);
+        $out = fn (float $q) => $this->actingAs($logistics)->post('/inventory/movements', ['product_id' => $product->id, 'branch_id' => $branch->id, 'date' => '2026-10-20', 'quantity' => $q,
+            'destination' => 'operating', 'employee_id' => $logistics->id]);
 
-        $move(['type' => 'in', 'quantity' => 10, 'unit_cost' => 5])->assertSessionHasNoErrors();
-        $move(['type' => 'in', 'quantity' => 10, 'unit_cost' => 7])->assertSessionHasNoErrors();
-        $move(['type' => 'out', 'quantity' => 5, 'unit_cost' => null])->assertSessionHasNoErrors(); // como lo envía el panel
+        $in(10, 5)->assertSessionHasNoErrors();
+        $in(10, 7)->assertSessionHasNoErrors();
+        $out(5)->assertSessionHasNoErrors();
         $last = StockMovement::withoutGlobalScopes()->latest('id')->first();
         $this->assertSame(['6.0000', '30.00', '15.000', '90.00'], [$last->unit_cost, $last->total_cost, $last->balance_quantity, $last->balance_total]);
 
-        $move(['type' => 'out', 'quantity' => 16])->assertSessionHasErrors('quantity');
-        $move(['type' => 'out', 'quantity' => 15])->assertSessionHasNoErrors();
+        $out(16)->assertSessionHasErrors('quantity');
+        $out(15)->assertSessionHasNoErrors();
         $this->assertSame(['0.000', '0.00'], [StockMovement::withoutGlobalScopes()->latest('id')->first()->balance_quantity, StockMovement::withoutGlobalScopes()->latest('id')->first()->balance_total]);
 
         $this->actingAs($logistics)->get("/inventory?product={$product->id}&branch={$branch->id}")->assertOk()

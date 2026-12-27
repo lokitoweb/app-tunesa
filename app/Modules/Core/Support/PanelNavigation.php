@@ -81,7 +81,7 @@ class PanelNavigation
                 ['Finance', 'suppliers.view', 'purchases.by-product', [], 'search', 'Compras por producto', $request->routeIs('purchases.*')],
                 ['Finance', 'purchasing.manage', 'products.index', [], 'box', 'Productos', $request->routeIs('products.*')],
                 ['Finance', 'inventory.manage', 'inventory.index', [], 'box-seam', 'Almacén y kardex', $request->routeIs('inventory.*'),
-                    fn () => $hasTenant ? \App\Modules\Finance\Models\Requisition::where('stage', 'ordered')->whereNotNull('purchase_order_number')->whereNull('received_at')->count() : 0],
+                    fn () => $hasTenant ? \App\Modules\Finance\Models\Requisition::receivable()->count() : 0],
                 ['Finance', 'fuel.manage', 'fuel.index', [], 'fuel-pump', 'Combustible', $request->routeIs('fuel.*')],
                 ['Finance', 'fleet.manage', 'vehicles.index', [], 'bus-front', 'Vehículos', $request->routeIs('vehicles.*')],
                 ['Finance', 'signatories.manage', 'signatories.index', [], 'pen', 'Apoderados y firmas', $request->routeIs('signatories.*')],

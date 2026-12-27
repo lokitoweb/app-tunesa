@@ -4,6 +4,7 @@ namespace App\Modules\Finance\Models;
 
 use App\Modules\Core\Models\Concerns\BelongsToTenant;
 use App\Modules\Core\Models\User;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -221,6 +222,18 @@ class Requisition extends Model
     public function vehicle(): BelongsTo
     {
         return $this->belongsTo(Vehicle::class);
+    }
+
+    /** OC emitida que aún no llega completa al almacén; también la ya pagada (al contado se paga antes de recibir) */
+    public function scopeReceivable(Builder $query): Builder
+    {
+        return $query->whereIn('stage', ['ordered', 'paid'])->whereNotNull('purchase_order_number')->whereNull('received_at')
+            ->whereHas('items', fn ($q) => $q->where('kind', 'product'));
+    }
+
+    public function isReceivable(): bool
+    {
+        return in_array($this->stage, ['ordered', 'paid'], true) && $this->purchase_order_number && ! $this->received_at && $this->items->contains('kind', 'product');
     }
 
     public function stockMovements(): HasMany

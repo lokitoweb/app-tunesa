@@ -11,6 +11,7 @@ use App\Modules\Finance\Controllers\Web\PayrollSheetWebController;
 use App\Modules\Finance\Controllers\Web\PettyCashApprovalWebController;
 use App\Modules\Finance\Controllers\Web\PettyCashWebController;
 use App\Modules\Finance\Controllers\Web\RequisitionWebController;
+use App\Modules\Finance\Controllers\Web\StockEntryWebController;
 use App\Modules\Finance\Controllers\Web\SupplierWebController;
 use App\Modules\Finance\Controllers\Web\TreasuryWebController;
 use Illuminate\Support\Facades\Route;
@@ -150,7 +151,9 @@ Route::middleware(['auth', 'web.tenant', 'can:signatories.manage'])->prefix('sig
 Route::middleware(['auth', 'web.tenant', 'can:inventory.manage'])->prefix('inventory')->name('inventory.')->group(function () {
     Route::get('/', [InventoryWebController::class, 'index'])->name('index');
     Route::post('/movements', [InventoryWebController::class, 'store'])->name('movements.store');
-    Route::post('/receive/{id}', [InventoryWebController::class, 'receive'])->name('receive')->whereNumber('id');
+    Route::get('/units', [InventoryWebController::class, 'units'])->name('units');
+    Route::post('/entries', [StockEntryWebController::class, 'store'])->name('entries.store');
+    Route::get('/ruc/{ruc}', [SupplierWebController::class, 'lookupRuc'])->name('ruc')->where('ruc', '\d{11}')->middleware('throttle:30,1');
 });
 Route::middleware(['auth', 'web.tenant', 'can:fuel.manage'])->prefix('fuel')->name('fuel.')->group(function () {
     Route::get('/', [FuelWebController::class, 'index'])->name('index');

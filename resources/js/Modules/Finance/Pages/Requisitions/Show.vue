@@ -14,7 +14,6 @@ const props = defineProps({
     suppliers: { type: Array, default: () => [] },
     options: { type: Object, required: true },
     can: { type: Object, required: true },
-    branches: { type: Array, default: () => [] },
     products: { type: Array, default: () => [] },
     addresses: { type: Array, default: () => [] },
 });
@@ -127,23 +126,6 @@ function saveInvoice() {
         .post(`/requisitions/${r.value.id}/invoice`, { preserveScroll: true, forceFormData: true, onSuccess: () => (showInvoice.value = false) });
 }
 
-// ---------------------------------------------------------------- recepción en almacén
-const pendingItems = computed(() => r.value.items.filter((i) => i.kind === 'product' && i.quantity - i.received_quantity > 0.0005));
-const unitCost = () => {
-    const total = r.value.items.reduce((s, i) => s + Number(i.quantity), 0);
-    return total ? Number((Number(r.value.amount) / total).toFixed(4)) : 0;
-};
-const receipt = useForm({ branch_id: '', date: today, items: [] });
-const showReceive = ref(false);
-function openReceive() {
-    receipt.items = pendingItems.value.map((i) => ({ id: i.id, product: itemName(i), quantity: Number((i.quantity - i.received_quantity).toFixed(3)), unit_cost: unitCost() }));
-    receipt.clearErrors();
-    showReceive.value = true;
-}
-function saveReceive() {
-    receipt.transform((d) => ({ ...d, items: d.items.map(({ id, quantity, unit_cost }) => ({ id, quantity, unit_cost })) }))
-        .post(`/inventory/receive/${r.value.id}`, { preserveScroll: true, onSuccess: () => (showReceive.value = false) });
-}
 async function removeQuote(q) {
     const ok = await ask({ title: '¿Eliminar cotización?', message: `Se quitará la cotización de ${q.supplier?.name}.`, confirmText: 'Sí, eliminar', variant: 'danger', icon: 'bi bi-trash3-fill' });
     if (ok) router.delete(`/requisitions/${r.value.id}/quotations/${q.id}`, { preserveScroll: true });
@@ -168,8 +150,8 @@ function openOrder(q) {
     if (r.value.items.length && r.value.items.every((i) => i.kind === 'service')) order.type = 'service';
     const fromQuote = q.item_prices || null;
     order.items = r.value.items.map((i) => (fromQuote
-        ? { id: i.id, unit_price: fromQuote[i.id]?.[0] ?? '', discount_percent: fromQuote[i.id]?.[1] ?? 0 }
-        : { id: i.id, unit_price: i.unit_price ?? '', discount_percent: i.discount_percent || 0 }));
+        ? { id: i.id, detail: i.detail || '', unit_price: fromQuote[i.id]?.[0] ?? '', discount_percent: fromQuote[i.id]?.[1] ?? 0 }
+        : { id: i.id, detail: i.detail || '', unit_price: i.unit_price ?? '', discount_percent: i.discount_percent || 0 }));
     if (fromQuote) {
         order.prices_include_igv = !!q.prices_include_igv;
         order.discount_amount = '';
@@ -244,7 +226,7 @@ function toggleManual() {
 const scheduleSum = computed(() => round2(order.schedule.reduce((s, c) => s + Number(c.amount || 0), 0)));
 
 function emitOrder() {
-    order.transform((d) => ({ ...d, items: priced.value ? d.items : [], schedule: manualSchedule.value ? d.schedule : [], detraction_reason: d.has_detraction ? d.detraction_reason : null, cash_flow_concept: d.cash_flow_concept || null, advance_ids: d.advance_ids.filter((id) => supplierAdvances.value.some((a) => a.id === id)) }))
+    order.transform((d) => ({ ...d, schedule: manualSchedule.value ? d.schedule : [], detraction_reason: d.has_detraction ? d.detraction_reason : null, cash_flow_concept: d.cash_flow_concept || null, advance_ids: d.advance_ids.filter((id) => supplierAdvances.value.some((a) => a.id === id)) }))
         .post(`/requisitions/${r.value.id}/order`, { preserveScroll: true, onSuccess: () => (showOrder.value = false) });
 }
 </script>
@@ -478,37 +460,7 @@ function emitOrder() {
                                 <span v-else class="text-body-secondary">por recibir</span>
                                 <span v-for="(n, k) in requisition.receipts" :key="k" class="ms-1 badge text-bg-light border">{{ k }}</span>
                             </span>
-                            <button v-if="can.receive" type="button" class="btn btn-sm btn-outline-primary" @click="openReceive">Recibir en almacén</button>
-                        </li>
-                        <li v-if="showReceive" class="list-group-item">
-                            <form novalidate @submit.prevent="saveReceive">
-                                <div class="row g-2 mb-2">
-                                    <div class="col-sm-7">
-                                        <select v-model="receipt.branch_id" class="form-select form-select-sm" aria-label="Almacén" :class="{ 'is-invalid': receipt.errors.branch_id }">
-                                            <option value="">Almacén (sede)…</option>
-                                            <option v-for="b in branches" :key="b.id" :value="b.id">{{ b.name }}</option>
-                                        </select>
-                                        <div class="invalid-feedback">{{ receipt.errors.branch_id }}</div>
-                                    </div>
-                                    <div class="col-sm-5"><input v-model="receipt.date" type="date" :max="today" class="form-control form-control-sm" aria-label="Fecha de recepción" /></div>
-                                </div>
-                                <div class="table-responsive">
-                                <table class="table table-sm mb-2">
-                                    <thead><tr><th>Producto</th><th style="width: 110px">Recibido</th><th style="width: 130px">Costo unit.</th></tr></thead>
-                                    <tbody>
-                                        <tr v-for="(line, i) in receipt.items" :key="line.id">
-                                            <td>{{ line.product }}</td>
-                                            <td><input v-model="line.quantity" type="number" min="0" step="0.001" class="form-control form-control-sm" :aria-label="`Cantidad recibida de ${line.product}`" :class="{ 'is-invalid': receipt.errors[`items.${i}.quantity`] }" /></td>
-                                            <td><input v-model="line.unit_cost" type="number" min="0" step="0.0001" class="form-control form-control-sm" :aria-label="`Costo unitario de ${line.product}`" /></td>
-                                        </tr>
-                                    </tbody>
-                                </table>
-                                </div>
-                                <div class="d-flex justify-content-end gap-2">
-                                    <button type="button" class="btn btn-sm btn-light" @click="showReceive = false">Cancelar</button>
-                                    <button class="btn btn-sm btn-primary" :disabled="receipt.processing">Registrar entrada</button>
-                                </div>
-                            </form>
+                            <Link v-if="can.receive" :href="`/inventory?receive=${requisition.id}`" class="btn btn-sm btn-outline-primary">Recibir en almacén</Link>
                         </li>
                         <li v-for="pay in requisition.payments" :key="pay.id" class="list-group-item d-flex justify-content-between align-items-center gap-2">
                             <span>
@@ -783,7 +735,7 @@ function emitOrder() {
                         <!-- Precios por ítem e IGV (sisgere FrmReq: Igv / S/Igv). Opcional: vacío = total de la cotización -->
                         <div class="col-12">
                             <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
-                                <span class="small fw-semibold">Precios por ítem <span class="text-body-secondary fw-normal">{{ lockedPrices ? '(de la cotización, no se cambian aquí)' : '(opcional)' }}</span></span>
+                                <span class="small fw-semibold">Detalle del producto y precios por ítem <span class="text-body-secondary fw-normal">{{ lockedPrices ? '(precios de la cotización, no se cambian aquí)' : '(opcional)' }}</span></span>
                                 <div v-if="lockedPrices" class="small">{{ order.prices_include_igv ? 'Precios con IGV' : 'Precios sin IGV' }}</div>
                                 <div v-else class="btn-group btn-group-sm" role="group" aria-label="IGV de los precios">
                                     <input id="o-igv-in" v-model="order.prices_include_igv" type="radio" class="btn-check" :value="true" />
@@ -799,7 +751,11 @@ function emitOrder() {
                                     </thead>
                                     <tbody>
                                         <tr v-for="(line, i) in order.items" :key="line.id">
-                                            <td class="small">{{ itemName(itemFor(line.id)) }} <span class="text-body-secondary">{{ itemFor(line.id)?.unit }}</span></td>
+                                            <td class="small">
+                                                {{ itemFor(line.id)?.product }} <span class="text-body-secondary">{{ itemFor(line.id)?.unit }}</span>
+                                                <input v-model="line.detail" class="form-control form-control-sm mt-1" maxlength="100" placeholder="Detalle de lo que llegará: marca, medida, modelo" :aria-label="`Detalle de ${itemFor(line.id)?.product}`" :class="{ 'is-invalid': order.errors[`items.${i}.detail`] }" />
+                                                <div class="invalid-feedback">{{ order.errors[`items.${i}.detail`] }}</div>
+                                            </td>
                                             <td class="text-end small">{{ itemFor(line.id)?.quantity }}</td>
                                             <td><input v-model="line.unit_price" type="number" min="0" step="0.01" class="form-control form-control-sm text-end" :readonly="lockedPrices" :aria-label="`Precio unitario de ${itemName(itemFor(line.id))}`" :class="{ 'is-invalid': order.errors[`items.${i}.unit_price`] }" /></td>
                                             <td><input v-model="line.discount_percent" type="number" min="0" max="100" step="0.01" class="form-control form-control-sm text-end" :readonly="lockedPrices" :aria-label="`Descuento de ${itemName(itemFor(line.id))}`" :class="{ 'is-invalid': order.errors[`items.${i}.discount_percent`] }" /></td>
