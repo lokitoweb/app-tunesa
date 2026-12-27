@@ -3,6 +3,7 @@
 namespace App\Modules\Finance\Services;
 
 use App\Modules\Core\Support\SpreadsheetRows;
+use App\Modules\Finance\Models\PettyCashConcept;
 use App\Modules\Finance\Models\Supplier;
 use Illuminate\Support\Str;
 use PhpOffice\PhpSpreadsheet\Shared\Date as ExcelDate;
@@ -26,6 +27,14 @@ final class PettyCashImport
         'Moneda'                    => ['currency', ['moneda']],
         'Monto Total'               => ['amount', ['monto', 'importe']],
         'Número de Comprobante'     => ['document_number', ['comprobante', 'numero', 'nro']],
+    ] + self::DETAIL_COLUMNS;
+
+    /** Se buscan primero: «Tipo de gasto» no es el tipo de documento, ni «MEDIO PAGO2» el monto (informe de pruebas, HAL-05) */
+    private const DETAIL_COLUMNS = [
+        'Medio de pago'     => ['payment_method', ['medio', 'forma de pago']],
+        'Responsable'       => ['responsible', ['responsable']],
+        'Empresa facturada' => ['billed_company', ['empresa', 'facturad']],
+        'Tipo de gasto'     => ['expense_type', ['tipo de gasto', 'tipo gasto']],
     ];
 
     /**
@@ -38,7 +47,7 @@ final class PettyCashImport
     public static function template(string $path): void
     {
         SpreadsheetRows::template($path, 'Caja chica', self::COLUMNS,
-            [now()->format('d/m/Y'), 'BOLETA', '20123456789', 'Útiles de oficina', 'ADMINISTRACIÓN', 'PEN', 45.50, 'B001-000123']);
+            [now()->format('d/m/Y'), 'BOLETA', '20123456789', 'Útiles de oficina', 'ADMINISTRACIÓN', 'PEN', 45.50, 'B001-000123', 'EFECTIVO', 'Ana Ruiz Pérez', '', 'GASTOS ADMINISTRATIVOS']);
     }
 
     /**
@@ -48,7 +57,7 @@ final class PettyCashImport
      */
     public static function rows(string $path): array
     {
-        $rows = SpreadsheetRows::read($path, self::COLUMNS + self::LEGACY_COLUMNS);
+        $rows = SpreadsheetRows::read($path, self::DETAIL_COLUMNS + self::COLUMNS + self::LEGACY_COLUMNS);
 
         // Razón social del proveedor ya registrado (una sola consulta)
         $rucs = array_filter(array_column($rows, 'supplier'), fn ($v) => preg_match('/^\d{11}$/', (string) $v));
@@ -84,7 +93,33 @@ final class PettyCashImport
             'currency'        => self::currency($row['currency'] ?? null),
             'amount'          => self::amount($amount),
             'document_number' => $number !== '' ? $number : null,
+            // Vacío: efectivo, como en el registro manual
+            'payment_method'  => self::key($row['payment_method'] ?? null) ?: 'EFECTIVO',
+            // Un guion o un punto es una celda vacía
+            'responsible_name' => self::key($row['responsible'] ?? null) !== '' ? Str::limit(PettyCashConcept::normalize((string) $row['responsible']), 150, '') : null,
+            'billed_company'  => self::key($row['billed_company'] ?? null) !== '' ? trim((string) $row['billed_company']) : null,
+            'expense_type'    => self::key($row['expense_type'] ?? null) ?: null,
         ];
+    }
+
+    /** Para comparar nombres: mayúsculas, sin tildes, puntos ni espacios de más */
+    public static function key(?string $value): string
+    {
+        return trim(preg_replace('/[^A-Z0-9]+/', ' ', Str::upper(Str::ascii((string) $value))));
+    }
+
+    /**
+     * Colaborador de ese nombre: todas sus palabras están en el nombre completo («KARINA NEGREIROS» en «Karina Elizabeth
+     * Negreiros Acevedo»). Si no hay ninguno, o hay más de uno, no se adivina: null.
+     *
+     * @param  array<int, string>  $people  id => nombre completo
+     */
+    public static function person(string $name, array $people): ?int
+    {
+        $words = array_filter(explode(' ', self::key($name)));
+        $found = array_keys(array_filter($people, fn ($full) => $words && ! array_diff($words, explode(' ', self::key($full)))));
+
+        return count($words) > 1 && count($found) === 1 ? $found[0] : null;
     }
 
     /** Monto de Excel o texto "S/ 1,200.00" */

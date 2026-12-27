@@ -103,7 +103,9 @@ class PayrollPaymentWebController extends Controller
             'concepts' => Requisition::PAYROLL_CONCEPTS,
             'periods'  => Requisition::whereNotNull('payroll_concept')->distinct()->orderByDesc('payroll_period')->limit(24)->pluck('payroll_period'),
             'today'    => now(tenant_timezone())->toDateString(),
-            'can'      => ['employees' => $user->hasPermission('users.manage'), 'requisitions' => $user->hasPermission('requisitions.create'), 'treasury' => $user->hasPermission('treasury.view')],
+            'can'      => ['employees' => $user->hasPermission('users.manage'), 'requisitions' => $user->hasPermission('requisitions.create'), 'treasury' => $user->hasPermission('treasury.view'),
+                // Aprobar la cuenta es de RR. HH.: mismo permiso y ruta que en el legajo
+                'verify' => $user->hasPermission('profiles.manage')],
         ]);
     }
 
@@ -201,7 +203,10 @@ class PayrollPaymentWebController extends Controller
         $last = Requisition::where('payroll_concept', $concept)->where('payroll_period', '<', $period)->whereIn('employee_id', $employees->modelKeys())
             ->orderBy('payroll_period')->get(['employee_id', 'amount'])->keyBy('employee_id');
 
-        return $employees->map(function (User $u) use ($last, $concept, $viewer) {
+        $reviewers = User::withoutGlobalScopes()->whereIn('id', $employees->pluck('profile.payment_verified_by')->filter()->unique())
+            ->get(['id', 'first_name', 'last_name'])->pluck('full_name', 'id');
+
+        return $employees->map(function (User $u) use ($last, $concept, $viewer, $reviewers) {
             $probe = new Requisition(['payroll_concept' => $concept]);
             $probe->setRelation('employee', $u);
             $account = $probe->payrollAccount();
@@ -213,6 +218,11 @@ class PayrollPaymentWebController extends Controller
                 'amount' => isset($last[$u->id]) ? (float) $last[$u->id]->amount : ($u->base_salary ? (float) $u->base_salary : null),
                 'bank' => $account['bank'], 'account' => EmployeeProfile::accountFor($account['number'], $viewer), 'cci' => EmployeeProfile::accountFor($account['cci'], $viewer),
                 'verified' => $account['verified'],
+                // none | pending | rejected | verified, con quién y cuándo la revisó
+                'account_status' => ! $account['number'] ? 'none' : (in_array($u->profile->payment_info_status, ['verified', 'rejected'], true) ? $u->profile->payment_info_status : 'pending'),
+                'reviewed' => $u->profile?->payment_verified_at ? trim($reviewers->get($u->profile->payment_verified_by) . ' · ' . $u->profile->payment_verified_at->timezone(tenant_timezone())->format('d/m/Y H:i'), ' ·') : null,
+                'rejection' => $u->profile?->payment_rejection_reason,
+                'can_verify' => $viewer->canManage($u),
             ];
         })->values()->all();
     }
@@ -290,7 +300,8 @@ class PayrollPaymentWebController extends Controller
         $profile->fill($changes + ['tenant_id' => $employee->tenant_id]);
         if ($profile->isDirty(array_keys($changes))) {
             $profile->fill([
-                'payment_info_status' => $profile->hasCompletePaymentInfo() ? 'verified' : 'incomplete',
+                // Para depositar basta banco y cuenta: sin AFP u ONP en el legajo la cuenta que escribe RR. HH. igual vale
+                'payment_info_status' => $profile->bank_name && $profile->bank_account_number ? 'verified' : 'incomplete',
                 'payment_info_updated_at' => now(), 'payment_verified_by' => $hr->id, 'payment_verified_at' => now(),
             ]);
             $this->audit->saveWithAudit('profile.updated_by_hr', $profile, ['name' => $employee->full_name, 'source' => 'planilla de pagos']);

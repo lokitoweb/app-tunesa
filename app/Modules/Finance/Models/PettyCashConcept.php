@@ -10,7 +10,7 @@ class PettyCashConcept extends Model
 {
     use BelongsToTenant;
 
-    protected $fillable = ['tenant_id', 'name'];
+    protected $fillable = ['tenant_id', 'name', 'expense_type'];
 
     /** Mismo nombre aunque cambien mayúsculas o espacios */
     public static function normalize(string $name): string
@@ -18,9 +18,14 @@ class PettyCashConcept extends Model
         return mb_strtoupper(preg_replace('/\s+/', ' ', trim($name)));
     }
 
-    /** El del maestro (o uno nuevo) para ese nombre */
-    public static function remember(string $name): string
+    /** El del maestro (o uno nuevo) para ese nombre; el tipo de gasto elegido queda para la próxima importación */
+    public static function remember(string $name, ?string $expenseType = null): string
     {
-        return static::firstOrCreate(['name' => static::normalize($name)])->name;
+        $concept = static::firstOrCreate(['name' => static::normalize($name)]);
+        if ($expenseType && $concept->expense_type !== $expenseType) {
+            $concept->update(['expense_type' => $expenseType]);
+        }
+
+        return $concept->name;
     }
 }

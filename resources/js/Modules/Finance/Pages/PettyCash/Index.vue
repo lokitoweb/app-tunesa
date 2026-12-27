@@ -22,6 +22,9 @@ const props = defineProps({
     my_branch: { type: Number, default: null },
     employees: { type: Array, default: () => [] },
     authorizers: { type: Array, default: () => [] },
+    import_branch: { type: Number, default: null },
+    companies: { type: Array, default: () => [] },
+    tenant_id: { type: Number, default: null },
 });
 const page = usePage();
 
@@ -35,6 +38,7 @@ const fileInput = ref(null);
 const blank = () => ({
     id: null, date: today, description: '', category: '', beneficiary: '', document_type: 'BOLETA', document_number: '', ruc: '', amount: '', cash_box: props.filters.box || 'CAJA EFECTIVO', voucher: null,
     branch_id: props.filters.branch || props.my_branch || '', movement: 'EGRESO', expense_type: '', payment_method: 'EFECTIVO', beneficiary_type: 'TERCERO', employee_id: '', authorized_by_id: '', currency: 'PEN',
+    responsible_id: '', billed_tenant_id: props.tenant_id || '',
 });
 const form = useForm(blank());
 // ¿Tiene sustento? No = SIN COMPROBANTE (sin número); Sí = tipo y número obligatorios
@@ -45,10 +49,22 @@ const hasSupport = computed({
 });
 // Colaborador: se busca por nombre o DNI y se guarda su id
 const employeeQuery = ref('');
+const employeeLabel = (e) => (e ? `${e.name}${e.document ? ' · ' + e.document : ''}` : '');
+const findEmployee = (label) => props.employees.find((x) => employeeLabel(x) === label);
 function pickEmployee() {
-    const e = props.employees.find((x) => `${x.name}${x.document ? ' · ' + x.document : ''}` === employeeQuery.value);
-    form.employee_id = e ? e.id : '';
+    form.employee_id = findEmployee(employeeQuery.value)?.id ?? '';
 }
+// Responsable del gasto: distinto del proveedor o beneficiario; el importado que no es colaborador conserva su nombre
+const responsibleQuery = ref('');
+const importedResponsible = ref('');
+let importedResponsibleId = '';
+const responsibleError = computed(() => form.errors.responsible_id || (responsibleQuery.value && !form.responsible_id && responsibleQuery.value !== importedResponsible.value ? 'Elige un colaborador de la lista.' : ''));
+function pickResponsible() {
+    form.responsible_id = responsibleQuery.value === importedResponsible.value ? importedResponsibleId : findEmployee(responsibleQuery.value)?.id ?? '';
+}
+// La empresa que ya tenía el movimiento se muestra aunque quien edita no tenga acceso a ella
+const formCompanies = computed(() => (form.billed_company && !props.companies.some((c) => c.id === form.billed_tenant_id) && form.billed_tenant_id
+    ? [...props.companies, { id: form.billed_tenant_id, name: form.billed_company }] : props.companies));
 // Consulta rápida RENIEC (DNI) / SUNAT (RUC)
 const looking = ref(false);
 const lookupMsg = ref('');
@@ -75,6 +91,7 @@ function openCreate() {
     showImport.value = false;
     Object.assign(form, blank());
     employeeQuery.value = '';
+    responsibleQuery.value = importedResponsible.value = importedResponsibleId = '';
     lookupMsg.value = '';
     form.clearErrors();
     if (fileInput.value) fileInput.value.value = '';
@@ -83,14 +100,16 @@ function openCreate() {
 function openEdit(e) {
     showImport.value = false;
     Object.assign(form, { ...blank(), ...Object.fromEntries(Object.entries(e).map(([k, v]) => [k, v ?? ''])), voucher: null });
-    const emp = props.employees.find((x) => x.id === e.employee_id);
-    employeeQuery.value = emp ? `${emp.name}${emp.document ? ' · ' + emp.document : ''}` : '';
+    employeeQuery.value = employeeLabel(props.employees.find((x) => x.id === e.employee_id));
+    importedResponsibleId = e.responsible_id ?? '';
+    responsibleQuery.value = importedResponsible.value = employeeLabel(props.employees.find((x) => x.id === e.responsible_id)) || e.responsible || '';
     lookupMsg.value = '';
     form.clearErrors();
     if (fileInput.value) fileInput.value.value = '';
     showForm.value = true;
 }
 function submit() {
+    if (responsibleError.value) return;
     const options = { preserveScroll: true, forceFormData: true, onSuccess: () => (showForm.value = false) };
     if (form.id) form.post(`/petty-cash/${form.id}`, options);
     else form.post('/petty-cash', options);
@@ -98,12 +117,15 @@ function submit() {
 // Importación desde Excel
 const showImport = ref(false);
 const importInput = ref(null);
-const importForm = useForm({ file: null, cash_box: props.options.cash_boxes[0] });
-const importErrors = computed(() => [importForm.errors.file, importForm.errors.cash_box].filter(Boolean).flatMap((e) => e.split('\n')));
+const importForm = useForm({ file: null, cash_box: props.options.cash_boxes[0], branch_id: '', billed_tenant_id: '', choices: '' });
+const importErrors = computed(() => [importForm.errors.file, importForm.errors.cash_box, importForm.errors.branch_id, importForm.errors.billed_tenant_id].filter(Boolean).flatMap((e) => e.split('\n')));
 function openImport() {
     if (!ensureTenant({ message: 'Los gastos se importan en una empresa.' })) return;
     showForm.value = false;
     importForm.reset();
+    importForm.branch_id = props.import_branch || '';
+    importForm.billed_tenant_id = props.tenant_id || '';
+    choices.value = { responsibles: {}, concepts: {} };
     importForm.clearErrors();
     if (importInput.value) importInput.value.value = '';
     preview.value = null;
@@ -112,14 +134,18 @@ function openImport() {
 // Fcaja_chica › Importar Archivo: revisar (# Registros, Total, Válidos, No válidos) antes de Procesar Carga
 const preview = ref(null);
 const previewing = ref(false);
-async function loadPreview() {
-    preview.value = null;
+// Nombres y conceptos del Excel que el sistema no reconoce: se eligen una vez y quedan para las próximas importaciones
+const choices = ref({ responsibles: {}, concepts: {} });
+const unmatched = computed(() => (preview.value?.unmatched.responsibles.length || 0) + (preview.value?.unmatched.concepts.length || 0));
+async function loadPreview(keep = false) {
+    if (keep !== true) preview.value = null; // al elegir un responsable o un tipo, la lista queda a la vista mientras se revisa
     importForm.clearErrors();
-    if (!importForm.file) return;
+    if (!importForm.file || !importForm.branch_id) return;
+    importForm.choices = JSON.stringify(choices.value);
     previewing.value = true;
     const data = new FormData();
     data.append('file', importForm.file);
-    data.append('cash_box', importForm.cash_box);
+    ['cash_box', 'branch_id', 'billed_tenant_id', 'choices'].forEach((k) => data.append(k, importForm[k] || ''));
     try {
         preview.value = (await axios.post('/petty-cash/import/preview', data)).data;
     } catch (e) {
@@ -194,10 +220,10 @@ async function destroy(e) {
                                         <div class="min-w-0">
                                             <div class="cell-title fw-medium text-truncate">{{ e.description }}</div>
                                             <div class="cell-sub text-truncate">{{ e.category || '—' }}<span v-if="e.expense_type"> · {{ e.expense_type }}</span><span v-if="e.beneficiary"> · {{ e.beneficiary }}</span> · {{ e.cash_box }}</div>
-                                            <div class="cell-sub text-truncate"><span v-if="e.branch"><i class="bi bi-shop me-1"></i>{{ e.branch }}</span><span v-if="e.payment_method"> · {{ e.payment_method }}</span><span v-if="e.authorized_by_name"> · Autoriza {{ e.authorized_by_name }}</span></div>
+                                            <div class="cell-sub text-truncate"><span v-if="e.branch"><i class="bi bi-shop me-1"></i>{{ e.branch }}</span><span v-if="e.payment_method"> · {{ e.payment_method }}</span><span v-if="e.responsible"> · Responsable {{ e.responsible }}</span><span v-if="e.authorized_by_name"> · Autoriza {{ e.authorized_by_name }}</span></div>
                                         </div>
                                     </td>
-                                    <td data-label="Comprobante" class="small">{{ e.document_type }} {{ e.document_number }}<div v-if="e.ruc" class="cell-sub font-monospace">{{ e.ruc }}</div></td>
+                                    <td data-label="Comprobante" class="small">{{ e.document_type }} {{ e.document_number }}<div v-if="e.ruc" class="cell-sub font-monospace">{{ e.ruc }}</div><div v-if="e.billed_company" class="cell-sub">A nombre de {{ e.billed_company }}</div></td>
                                     <td data-label="Monto" class="text-end text-nowrap"><span class="cell-amount" :class="{ 'text-success': e.movement === 'INGRESO' }">{{ e.movement === 'INGRESO' ? '+' : '−' }} {{ money(e.amount, e.currency) }}</span></td>
                                     <td class="cell-actions">
                                         <div class="row-actions">
@@ -226,17 +252,32 @@ async function destroy(e) {
         </section>
 
             <!-- Importación: mismas reglas del registro manual; todo o nada -->
-            <AppModal :show="showImport" title="Importar gastos desde Excel" size="lg" :busy="importForm.processing" @close="showImport = false">
-                <template #subtitle>Columnas: Fecha, Tipo de Documento, RUC/Proveedor, Descripción del gasto, Categoría/Centro de Costo, Moneda (soles), Monto Total y Número de Comprobante.
+            <AppModal :show="showImport" title="Importar gastos desde Excel" size="xl" :busy="importForm.processing" @close="showImport = false">
+                <template #subtitle>Sirve la plantilla o el Excel de caja: fecha, clasificación, medio de pago, serie, número, RUC, glosa, responsable y monto.
                                     <a href="/petty-cash/template" class="text-nowrap"><i class="bi bi-download me-1"></i>Descargar plantilla</a></template>
                     <form id="pc-import-form" class="row g-3" novalidate @submit.prevent="submitImport">
-                            <div class="col-12">
+                            <div class="col-md-4">
+                                <label class="form-label" for="pi-branch">Agencia *</label>
+                                <select id="pi-branch" v-model="importForm.branch_id" class="form-select" :class="{ 'is-invalid': importForm.errors.branch_id }" @change="loadPreview(true)">
+                                    <option value="" disabled>Elige…</option>
+                                    <option v-for="b in branches" :key="b.id" :value="b.id">{{ b.name }}</option>
+                                </select>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label" for="pi-company">Empresa facturada</label>
+                                <select id="pi-company" v-model="importForm.billed_tenant_id" class="form-select" @change="loadPreview(true)">
+                                    <option value="">— Sin indicar —</option>
+                                    <option v-for="c in companies" :key="c.id" :value="c.id">{{ c.name }}</option>
+                                </select>
+                                <div class="form-text">Para las filas que no la traen en el Excel.</div>
+                            </div>
+                            <div class="col-md-4">
                                 <label class="form-label" for="pi-box">Caja *</label>
-                                <select id="pi-box" v-model="importForm.cash_box" class="form-select" @change="loadPreview"><option v-for="b in options.cash_boxes" :key="b" :value="b">{{ b }}</option></select>
+                                <select id="pi-box" v-model="importForm.cash_box" class="form-select" @change="loadPreview(true)"><option v-for="b in options.cash_boxes" :key="b" :value="b">{{ b }}</option></select>
                             </div>
                             <div class="col-12">
                                 <label class="form-label" for="pi-file">Archivo (.xlsx, .xls o .csv, máx. 5 MB) *</label>
-                                <input id="pi-file" ref="importInput" type="file" accept=".xlsx,.xls,.csv" class="form-control" :class="{ 'is-invalid': importForm.errors.file }" @input="importForm.file = $event.target.files[0]; loadPreview()" />
+                                <input id="pi-file" ref="importInput" type="file" accept=".xlsx,.xls,.csv" class="form-control" :class="{ 'is-invalid': importForm.errors.file }" @input="importForm.file = $event.target.files[0]; choices = { responsibles: {}, concepts: {} }; loadPreview()" />
                             </div>
                             <div v-if="previewing" class="col-12 small text-body-secondary"><span class="spinner-border spinner-border-sm me-1"></span>Revisando el archivo…</div>
                             <div v-if="preview" class="col-12">
@@ -246,19 +287,40 @@ async function destroy(e) {
                                     <div class="concept-card"><div class="concept-card-title">Válidos</div><div class="concept-card-value text-success">{{ preview.valid }}</div></div>
                                     <div class="concept-card"><div class="concept-card-title">No válidos</div><div class="concept-card-value" :class="{ 'text-danger': preview.invalid }">{{ preview.invalid }}</div></div>
                                 </div>
+                                <div v-if="unmatched" class="surface surface-pad mb-2">
+                                    <div class="small fw-semibold mb-2">Elige lo que el sistema no reconoce. Se guarda para las próximas importaciones.</div>
+                                    <div class="row g-2">
+                                        <div v-for="n in preview.unmatched.responsibles" :key="`r-${n}`" class="col-md-6">
+                                            <label class="form-label small mb-1" :for="`pi-r-${n}`">Responsable «{{ n }}»</label>
+                                            <select :id="`pi-r-${n}`" v-model="choices.responsibles[n]" class="form-select form-select-sm" :disabled="previewing" @change="loadPreview(true)">
+                                                <option :value="undefined" disabled>¿Quién es?</option>
+                                                <option value="externo">No es colaborador: dejar solo el nombre</option>
+                                                <option v-for="e in employees" :key="e.id" :value="e.id">{{ e.name }}</option>
+                                            </select>
+                                        </div>
+                                        <div v-for="c in preview.unmatched.concepts" :key="`c-${c}`" class="col-md-6">
+                                            <label class="form-label small mb-1" :for="`pi-c-${c}`">Tipo de gasto de «{{ c }}»</label>
+                                            <select :id="`pi-c-${c}`" v-model="choices.concepts[c]" class="form-select form-select-sm" :disabled="previewing" @change="loadPreview(true)">
+                                                <option :value="undefined" disabled>Elige…</option>
+                                                <option v-for="t in options.expense_types" :key="t" :value="t">{{ t }}</option>
+                                            </select>
+                                        </div>
+                                    </div>
+                                </div>
                                 <div class="table-responsive surface" style="max-height: 260px">
                                     <table class="table table-sm data-table small mb-0 align-middle">
-                                        <thead><tr><th>Fila</th><th>Fecha</th><th>Comprobante</th><th>RUC / Proveedor</th><th>Glosa</th><th class="text-end">Monto</th></tr></thead>
+                                        <thead><tr><th>Fila</th><th>Fecha</th><th>Comprobante</th><th>RUC / Proveedor</th><th>Glosa</th><th>Tipo de gasto</th><th>Medio</th><th>Responsable</th><th>Empresa facturada</th><th class="text-end">Monto</th></tr></thead>
                                         <tbody>
                                             <tr v-for="r in preview.rows" :key="r.line" :class="{ 'is-overdue': !r.ok }">
                                                 <td>{{ r.line }}</td><td class="text-nowrap">{{ String(r.date || '').includes('-') ? String(r.date).slice(0, 10).split('-').reverse().join('/') : r.date }}</td><td class="text-nowrap">{{ r.document }}</td>
-                                                <td>{{ r.beneficiary || r.ruc || '—' }}</td><td>{{ r.description }}</td><td class="text-end">{{ r.amount === null ? '—' : money(r.amount) }}</td>
+                                                <td>{{ r.beneficiary || r.ruc || '—' }}</td><td>{{ r.description }}<div v-if="r.error" class="text-danger">{{ r.error }}</div></td>
+                                                <td>{{ r.expense_type || '—' }}<div class="cell-sub">{{ r.category }}</div></td><td>{{ r.payment_method }}</td><td>{{ r.responsible || '—' }}</td><td>{{ r.billed_company || '—' }}</td><td class="text-end">{{ r.amount === null ? '—' : money(r.amount) }}</td>
                                             </tr>
                                         </tbody>
                                     </table>
                                 </div>
                                 <div v-if="preview.errors.length" class="alert alert-danger small mt-2 mb-0 py-2">
-                                    <div class="fw-semibold mb-1">Corrige estas filas y vuelve a elegir el archivo (no se guardará nada hasta que todas estén bien):</div>
+                                    <div class="fw-semibold mb-1">{{ unmatched ? 'Falta elegir o corregir' : 'Corrige estas filas y vuelve a elegir el archivo' }} (no se guardará nada hasta que todas estén bien):</div>
                                     <ul class="mb-0 ps-3"><li v-for="(e, i) in preview.errors" :key="i">{{ e }}</li></ul>
                                 </div>
                             </div>
@@ -381,6 +443,20 @@ async function destroy(e) {
                                 <label class="form-label" for="pc-desc">Glosa *</label>
                                 <textarea id="pc-desc" v-model="form.description" rows="2" class="form-control" :class="{ 'is-invalid': form.errors.description }" maxlength="250" placeholder="Motivo del ingreso o gasto"></textarea>
                                 <div class="invalid-feedback">{{ form.errors.description }}</div>
+                            </div>
+                            <div class="col-sm-6">
+                                <label class="form-label" for="pc-resp">Responsable del gasto</label>
+                                <input id="pc-resp" v-model="responsibleQuery" class="form-control" list="pc-responsibles" placeholder="Busca por nombre o DNI" :class="{ 'is-invalid': responsibleError }" @input="pickResponsible" />
+                                <datalist id="pc-responsibles"><option v-for="e in employees" :key="e.id" :value="employeeLabel(e)" /></datalist>
+                                <div class="invalid-feedback">{{ responsibleError }}</div>
+                            </div>
+                            <div class="col-sm-6">
+                                <label class="form-label" for="pc-company">Empresa facturada</label>
+                                <select id="pc-company" v-model="form.billed_tenant_id" class="form-select" :class="{ 'is-invalid': form.errors.billed_tenant_id }">
+                                    <option value="">— Sin indicar —</option>
+                                    <option v-for="c in formCompanies" :key="c.id" :value="c.id">{{ c.name }}</option>
+                                </select>
+                                <div class="invalid-feedback">{{ form.errors.billed_tenant_id }}</div>
                             </div>
                             <div class="col-12">
                                 <label class="form-label" for="pc-auth">Autorizado por</label>

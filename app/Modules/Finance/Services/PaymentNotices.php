@@ -33,7 +33,7 @@ class PaymentNotices
         $people = collect([$r->user_id, $r->requester_id, $r->reviewed_by_id])->filter()
             ->pipe(fn ($ids) => User::withoutGlobalScopes()->whereIn('id', $ids)->where('status', 'active')->get());
         $people = $people->merge(match (true) {
-            (bool) $r->is_direct_payment => $r->invoice_path ? collect() : self::holders($r->tenant_id, 'treasury.pay'),
+            $r->is_direct_payment || $r->payment_kind => $r->invoice_path ? collect() : self::holders($r->tenant_id, 'treasury.pay'),
             default                      => self::holders($r->tenant_id, 'purchasing.manage'),
         });
         self::send($people, new RequisitionPaid($p, $amount, $operation), $actor);

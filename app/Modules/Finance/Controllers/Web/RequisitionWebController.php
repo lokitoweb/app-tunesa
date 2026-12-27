@@ -56,7 +56,7 @@ class RequisitionWebController extends Controller
         [$from, $to] = [$date('from'), $date('to')];
         // Informe Esolutionsnet 5.1: estado de pago, tipo (logística, Express, pago directo PG) y agencia
         $payment = in_array($request->query('payment'), ['pendiente', 'parcial', 'cancelado'], true) ? $request->query('payment') : null;
-        $kind = in_array($request->query('kind'), ['normal', 'express', 'direct'], true) ? $request->query('kind') : null;
+        $kind = in_array($request->query('kind'), ['normal', 'express', 'payment', 'direct'], true) ? $request->query('kind') : null;
         $agency = trim((string) $request->query('agency')) ?: null;
         $paid = fn ($q) => $q->where('paid_amount', '>', 0);
 
@@ -70,7 +70,8 @@ class RequisitionWebController extends Controller
             ->when($payment === 'pendiente', fn ($q) => $q->where('stage', 'ordered')->whereDoesntHave('paymentInstallments', $paid))
             ->when($kind === 'direct', fn ($q) => $q->where('is_direct_payment', true))
             ->when($kind === 'express', fn ($q) => $q->where('is_express', true))
-            ->when($kind === 'normal', fn ($q) => $q->where('is_direct_payment', false)->where('is_express', false))
+            ->when($kind === 'payment', fn ($q) => $q->whereNotNull('payment_kind'))
+            ->when($kind === 'normal', fn ($q) => $q->where('is_direct_payment', false)->where('is_express', false)->whereNull('payment_kind'))
             ->when($agency, fn ($q) => $q->where('agency', $agency))
             ->when($from, fn ($q) => $q->whereDate('requested_at', '>=', $from))
             ->when($to, fn ($q) => $q->whereDate('requested_at', '<=', $to))
@@ -93,6 +94,7 @@ class RequisitionWebController extends Controller
                 'classification' => $r->classification,
                 'stage'          => $r->stage,
                 'is_express'     => $r->is_express,
+                'payment_kind'   => Requisition::PAYMENT_KINDS[$r->payment_kind] ?? null,
                 'items_count'    => $r->items_count,
                 'supplier'       => $r->supplier?->name,
                 'order_number'   => $r->orderNumber(),
@@ -151,6 +153,8 @@ class RequisitionWebController extends Controller
             'email'        => $user->email,
             'agency'       => ($user->primaryBranch()->first() ?? $user->assignedBranch)?->name,
             'priority'     => 'NORMAL',
+            // Desde Pagos de RRHH se abre ya con el tipo elegido
+            'payment_kind' => array_key_exists((string) $request->query('kind'), Requisition::PAYMENT_KINDS) ? $request->query('kind') : null,
         ]));
     }
 
@@ -178,6 +182,8 @@ class RequisitionWebController extends Controller
                     'id' => $q->id, 'code' => $q->code, 'supplier' => $q->supplier?->name, 'has_email' => (bool) $q->supplier?->email, 'has_signed' => (bool) $q->signed_path,
                     'emailed_at' => $q->emailed_at?->timezone(tenant_timezone())->format('d/m/Y H:i'), 'supplier_id' => $q->supplier_id,
                 ]),
+                'payment_kind' => Requisition::PAYMENT_KINDS[$r->payment_kind] ?? null,
+                'payment_due_date' => $r->payment_due_date?->format('d/m/Y'),
                 'code'         => $r->code(),
                 'order_number' => $r->orderNumber(),
                 'advance_amount' => $r->advance_amount !== null ? (float) $r->advance_amount : null,
@@ -269,7 +275,10 @@ class RequisitionWebController extends Controller
         $data = $this->validated($request, $r);
 
         DB::transaction(function () use ($r, $data) {
-            $r->update($this->header($data));
+            // De pago a compra: ya no lleva a quién ni cuándo pagar
+            $clear = $r->payment_kind && empty($data['payment_kind'])
+                ? array_fill_keys(['supplier_id', 'payment_due_date', 'payment_method', 'invoice_number', 'invoice_date', 'exchange_rate'], null) : [];
+            $r->update($this->header($data) + $clear);
             $this->syncItems($r, $data['items'] ?? []);
         });
         $this->audit->log('requisition.updated', $r, ['code' => $r->code()]);
@@ -287,18 +296,46 @@ class RequisitionWebController extends Controller
 
         $r = $this->visible($request)->findOrFail($id);
         abort_unless($this->canReview($r, $request->user()), 403);
-        // sisgere (Button41) deja aprobar un requerimiento rechazado: corrige un rechazo por error
-        abort_unless($r->stage === 'requested' || ($r->stage === 'rejected' && $data['decision'] === 'approved'), 422, 'El requerimiento ya fue revisado.');
+        DB::transaction(function () use ($r, $data, $request) {
+            // Bloqueado: dos aprobaciones a la vez no crean dos pagos
+            $stage = Requisition::whereKey($r->id)->lockForUpdate()->value('stage');
+            // sisgere (Button41) deja aprobar un requerimiento rechazado: corrige un rechazo por error
+            abort_unless($stage === 'requested' || ($stage === 'rejected' && $data['decision'] === 'approved'), 422, 'El requerimiento ya fue revisado.');
 
-        $r->update([
-            'stage' => $data['decision'], 'notes' => $data['notes'] ?? $r->notes,
-            'reviewed_by' => $request->user()->full_name, 'reviewed_by_id' => $request->user()->id, 'reviewed_at' => now(),
-        ]);
+            $r->update([
+                'stage' => $data['decision'], 'notes' => $data['notes'] ?? $r->notes,
+                'reviewed_by' => $request->user()->full_name, 'reviewed_by_id' => $request->user()->id, 'reviewed_at' => now(),
+            ]);
+            if ($r->payment_kind && $data['decision'] === 'approved') {
+                $this->sendToTreasury($r, $request->user());
+            }
+        });
         $this->audit->log("requisition.{$data['decision']}", $r, ['code' => $r->code(), 'notes' => $data['notes'] ?? null]);
         // ACEPTADO / RECHAZADO a quien lo pidió (aviso + correo por el SMTP de la empresa); un fallo de correo no revierte la revisión
         RequisitionIntake::notifyEach($r->interested(), new RequisitionReviewed($r));
 
-        return back()->with('success', $data['decision'] === 'approved' ? 'Requerimiento aprobado: ya se puede cotizar.' : 'Requerimiento rechazado.');
+        return back()->with('success', match (true) {
+            $data['decision'] !== 'approved' => 'Requerimiento rechazado.',
+            (bool) $r->payment_kind         => 'Requerimiento aprobado: ya está en Tesorería, por programar.',
+            default                         => 'Requerimiento aprobado: ya se puede cotizar.',
+        });
+    }
+
+    /** Requerimiento de pago aprobado: sin cotización ni orden, una cuota por programar y autorizar como cualquier otra */
+    private function sendToTreasury(Requisition $r, User $by): void
+    {
+        // El comprobante en PDF que adjuntó quien lo pidió es el sustento del pago: Tesorería no lo vuelve a pedir
+        $voucher = $r->attachments['request'] ?? null;
+        $invoice = "finance/{$r->tenant_id}/invoices/requisition-{$r->id}.pdf";
+        $copied = $voucher && str_ends_with(strtolower($voucher), '.pdf') && Storage::disk(self::DISK)->copy($voucher, $invoice);
+        $r->update([
+            'stage' => 'ordered', 'ordered_at' => now(), 'amount_payable' => $r->amount, 'installments' => 1,
+            'payment_terms' => 'CREDITO', 'payment_origin' => 'TRANSFERENCIA',
+        ] + ($copied ? ['invoice_path' => $invoice] : []));
+        $r->paymentInstallments()->create([
+            'tenant_id' => $r->tenant_id, 'installment' => 1, 'due_date' => $r->payment_due_date, 'amount' => $r->amount, 'status' => 'pending',
+            'payment_method' => $r->payment_method, 'registered_by' => $by->full_name,
+        ]);
     }
 
     public function cancel(Request $request, int $id): RedirectResponse
@@ -947,6 +984,10 @@ class RequisitionWebController extends Controller
     {
         $limit = Requisition::expressLimit(app(TenantContext::class)->getOrNull());
         $agencies = $this->agencies($r);
+        $express = $request->boolean('is_express');
+        // De pago (honorarios, seguros…): pide a quién, cuánto y cuándo; clasificación opcional y sin productos
+        $kind = array_key_exists((string) $request->input('payment_kind'), Requisition::PAYMENT_KINDS);
+        $ifPayment = fn (array $rules) => $kind ? $rules : ['exclude'];
         // Con sedes registradas la agencia es obligatoria: de ella salen el número y el lugar de entrega
         $data = $request->validate([
             'requested_at'          => ['required', 'date'],
@@ -970,7 +1011,15 @@ class RequisitionWebController extends Controller
             'area'                  => ['nullable', 'required_without:requester_id', 'string', 'max:50'],
             'requested_by'          => ['nullable', 'required_without:requester_id', 'string', 'max:50'],
             'email'                 => ['nullable', 'email', 'max:100'],
-            'classification'        => ['required', Rule::in(Requisition::CLASSIFICATIONS)],
+            'payment_kind'          => ['nullable', Rule::in(array_keys(Requisition::PAYMENT_KINDS))],
+            'supplier_id'           => $ifPayment(['required', Rule::exists('suppliers', 'id')->where('tenant_id', current_tenant_id_or_null())->where('is_active', true)->whereNull('deleted_at')]),
+            'payment_due_date'      => $ifPayment(['required', 'date']),
+            'payment_method'        => $ifPayment(['required', Rule::in(Requisition::PAYMENT_METHODS)]),
+            'currency'              => $ifPayment(['required', Rule::in($express ? ['PEN'] : array_keys(Requisition::CURRENCIES))]),
+            'exchange_rate'         => $ifPayment(['nullable', 'required_if:currency,USD', 'numeric', 'min:0.0001', 'max:100']),
+            'invoice_number'        => $ifPayment(['nullable', 'string', 'max:40']),
+            'invoice_date'          => $ifPayment(['nullable', 'date', 'before_or_equal:today']),
+            'classification'        => [$kind ? 'nullable' : 'required', Rule::in(Requisition::CLASSIFICATIONS)],
             'priority'              => ['required', Rule::in(Requisition::PRIORITIES)],
             'plate'                 => ['nullable', 'string', 'max:50'],
             'km'                    => ['nullable', 'string', 'max:50'],
@@ -978,12 +1027,15 @@ class RequisitionWebController extends Controller
             'site'                  => ['nullable', 'string', 'max:255'],
             'delivery_place'        => ['nullable', 'string', 'max:255'],
             // El normal puede ir solo con la glosa; el Express se ordena directo y sí los necesita
-            ...self::itemRules($request->boolean('is_express')),
+            ...($kind ? ['items' => ['exclude']] : self::itemRules($express)),
             'vehicle_id'            => ['nullable', Rule::exists('vehicles', 'id')->where('tenant_id', current_tenant_id_or_null())->whereNull('deleted_at')],
             'is_express'            => ['boolean'],
-            'amount'                => ['nullable', 'required_if:is_express,true,1', 'numeric', 'min:0.01', 'lt:' . $limit],
+            'amount'                => $express || $kind ? ['required', 'numeric', 'min:0.01', $express ? "lt:{$limit}" : 'max:999999999'] : ['exclude'],
         ], self::MESSAGES + [
-            'amount.required_if' => 'Indica el monto estimado del gasto.',
+            'amount.required'    => $kind ? 'Indica el monto a pagar.' : 'Indica el monto estimado del gasto.',
+            'supplier_id.exists' => 'Elige un proveedor activo.',
+            'currency.in'        => $express ? 'El Express es en soles.' : 'Elige la moneda de la lista.',
+            'invoice_date.before_or_equal' => 'La fecha del comprobante no puede ser futura.',
             'amount.lt'          => "El Express es para gastos menores a S/ {$limit}; usa un requerimiento normal.",
             'area.required_without'         => 'Elige el colaborador que lo pide.',
             'requested_by.required_without' => 'Elige el colaborador que lo pide.',
@@ -991,7 +1043,8 @@ class RequisitionWebController extends Controller
             'agency.in'          => filled($r?->agency) ? 'La agencia no se cambia: el número ya lleva su serie.' : 'Elige una agencia de la lista.',
         ] + self::ITEM_MESSAGES, [
             'requested_at' => 'la fecha', 'detail' => 'la glosa', 'requested_by' => 'el colaborador', 'area' => 'el área', 'classification' => 'la clasificación',
-            'priority' => 'la prioridad',
+            'priority' => 'la prioridad', 'supplier_id' => 'a quién se paga', 'payment_due_date' => 'la fecha de pago', 'payment_method' => 'el medio de pago',
+            'currency' => 'la moneda', 'exchange_rate' => 'el tipo de cambio', 'amount' => 'el monto', 'invoice_number' => 'el número del comprobante', 'invoice_date' => 'la fecha del comprobante',
         ] + self::ITEM_NAMES);
         if ($person = empty($data['requester_id']) ? null : User::withoutGlobalScopes()->find($data['requester_id'])) {
             $data = RequisitionIntake::person($person) + $data;
@@ -1008,8 +1061,13 @@ class RequisitionWebController extends Controller
             $data['plate'] = Vehicle::find($data['vehicle_id'])?->plate;
         }
 
+        if (! empty($data['payment_kind'])) {
+            return ['detail_format' => $data['detail_format'] ?? null, 'is_express' => $express, 'exchange_rate' => $data['currency'] === 'USD' ? $data['exchange_rate'] : null]
+                + collect($data)->except(['items'])->all();
+        }
+
         // El monto estimado solo se guarda en el Express (en soles); el normal lo fija la cotización
-        return ['detail_format' => $data['detail_format'] ?? null, 'is_express' => $express, 'amount' => $express ? $data['amount'] : null] + ($express ? ['currency' => 'PEN'] : [])
+        return ['detail_format' => $data['detail_format'] ?? null, 'is_express' => $express, 'amount' => $express ? $data['amount'] : null, 'payment_kind' => null] + ($express ? ['currency' => 'PEN'] : [])
             + collect($data)->except(['items', 'is_express', 'amount'])->all();
     }
 
@@ -1038,7 +1096,9 @@ class RequisitionWebController extends Controller
     {
         return Inertia::render('Finance/Pages/Requisitions/Form', [
             'requisition' => [
-                ...$r->only(['id', 'detail', 'detail_format', 'area', 'position', 'requested_by', 'requester_id', 'email', 'classification', 'priority', 'plate', 'km', 'agency', 'site', 'delivery_place', 'is_express', 'amount', 'vehicle_id']),
+                ...$r->only(['id', 'detail', 'detail_format', 'area', 'position', 'requested_by', 'requester_id', 'email', 'classification', 'priority', 'plate', 'km', 'agency', 'site', 'delivery_place', 'is_express', 'amount', 'vehicle_id',
+                    'payment_kind', 'supplier_id', 'payment_method', 'currency', 'exchange_rate', 'invoice_number']),
+                'payment_due_date' => $r->payment_due_date?->toDateString(), 'invoice_date' => $r->invoice_date?->toDateString(),
                 'code'         => $r->exists ? $r->code() : null,
                 'requested_at' => ($r->requested_at ?? now())->format('Y-m-d'),
                 'items'        => $r->exists
@@ -1047,6 +1107,8 @@ class RequisitionWebController extends Controller
             ],
             'products' => Product::orderBy('name')->limit(1000)->get(['name', 'unit']),
             'options'  => self::options(),
+            // A quién se paga en un requerimiento de pago (los activos; se registran en Proveedores)
+            'suppliers' => Supplier::where('is_active', true)->orderBy('name')->limit(1000)->get(['id', 'name', 'ruc']),
             'vehicles' => Vehicle::where('is_active', true)->orderBy('plate')->get(['id', 'plate', 'brand', 'model', 'type']),
             // Agencias (sisgere: MOSTRAR_AGENCIA); al elegir una se llenan sede y lugar de entrega con su dirección
             // y se ve el N.º que tocará con su serie (sisgere: seriereq + mostrar_nroreq)
@@ -1074,6 +1136,7 @@ class RequisitionWebController extends Controller
     {
         return [
             'classifications' => Requisition::CLASSIFICATIONS,
+            'payment_kinds'   => Requisition::PAYMENT_KINDS,
             'currencies'      => Requisition::CURRENCIES,
             'payment_terms'   => Requisition::PAYMENT_TERMS,
             'payment_methods' => Requisition::PAYMENT_METHODS,

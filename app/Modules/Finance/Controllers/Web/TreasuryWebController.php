@@ -133,7 +133,7 @@ class TreasuryWebController extends Controller
             ->when($filters['from'], fn ($q, $d) => $q->whereDate($dateColumn, '>=', $d))
             ->when($filters['to'], fn ($q, $d) => $q->whereDate($dateColumn, '<=', $d))
             ->when(! $filters['payroll'], fn ($q) => $q->whereHas('requisition', fn ($r) => $r->whereNull('payroll_concept')))
-            ->with(['requisition:id,series,number,code,stage,cash_flow_concept,invoice_number,invoice_path,detail,supplier_id,employee_id,payroll_concept,payroll_period,is_direct_payment,currency,exchange_rate,installments,purchase_order_number,service_order_number,has_detraction,detraction_reason,detraction_number,detraction_amount,detraction_percent,amount',
+            ->with(['requisition:id,series,number,code,stage,cash_flow_concept,invoice_number,invoice_path,detail,supplier_id,employee_id,payroll_concept,payroll_period,is_direct_payment,payment_kind,ordered_at,currency,exchange_rate,installments,purchase_order_number,service_order_number,has_detraction,detraction_reason,detraction_number,detraction_amount,detraction_percent,amount',
                 'requisition.supplier:id,name,ruc', 'requisition.supplier.bankAccounts:id,supplier_id,bank,account_number,account_type',
                 'requisition.selectedQuotation:id,requisition_id,bank,account_number',
                 'requisition.employee:id,first_name,last_name,document_number', 'requisition.employee.profile',

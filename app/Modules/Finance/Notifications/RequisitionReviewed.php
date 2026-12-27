@@ -19,14 +19,15 @@ class RequisitionReviewed extends AppNotification
 
     public function type(): string
     {
-        return 'requisition.' . $this->requisition->stage; // requisition.requested | .approved | .rejected
+        // requisition.requested | .approved | .rejected; el de pago pasa directo a 'ordered' al aprobarse
+        return 'requisition.' . ($this->requisition->stage === 'ordered' ? 'approved' : $this->requisition->stage);
     }
 
     public function title(): string
     {
         return match ($this->requisition->stage) {
             'requested' => 'Requerimiento ingresado',
-            'approved'  => 'Requerimiento aceptado',
+            'approved', 'ordered' => 'Requerimiento aceptado',
             default     => 'Requerimiento rechazado',
         };
     }

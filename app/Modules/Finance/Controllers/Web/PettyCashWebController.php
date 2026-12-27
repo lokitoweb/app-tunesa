@@ -48,13 +48,17 @@ class PettyCashWebController extends Controller
             ->when($box, fn ($q) => $q->where('cash_box', $box))
             ->when($branchId, fn ($q) => $q->where('branch_id', $branchId));
         $branches = Branch::orderBy('name')->get(['id', 'name']);
+        $myBranch = $request->user()->primaryBranch->first()?->id ?? $request->user()->assignedBranch?->id;
+        $companies = $this->companies($request);
 
         return Inertia::render('Finance/Pages/PettyCash/Index', [
-            'expenses'   => $query()->with(['branch:id,name', 'creator:id,first_name,last_name', 'authorizer:id,first_name,last_name'])
+            'expenses'   => $query()->with(['branch:id,name', 'responsible:id,first_name,last_name', 'billedTenant:id,company_name', 'creator:id,first_name,last_name', 'authorizer:id,first_name,last_name'])
                 ->orderByDesc('date')->orderByDesc('receipt_number')->paginate(50)->withQueryString()
                 ->through(fn (PettyCashExpense $e) => [
                     ...$e->only(['id', 'receipt_number', 'description', 'category', 'beneficiary', 'document_type', 'document_number', 'ruc', 'cash_box',
-                        'branch_id', 'movement', 'expense_type', 'payment_method', 'beneficiary_type', 'employee_id', 'authorized_by_id', 'currency']),
+                        'branch_id', 'movement', 'expense_type', 'payment_method', 'beneficiary_type', 'employee_id', 'authorized_by_id', 'currency',
+                        'responsible_id', 'responsible_name', 'billed_tenant_id']),
+                    'responsible' => $e->responsible?->full_name ?? $e->responsible_name, 'billed_company' => $e->billedTenant?->company_name,
                     'branch' => $e->branch?->name, 'created_by_name' => $e->creator?->full_name, 'authorized_by_name' => $e->authorizer?->full_name,
                     'amount' => (float) $e->amount, 'date' => $e->date->toDateString(), 'date_label' => $e->date->format('d/m/Y'),
                     'has_voucher' => (bool) $e->voucher_path,
@@ -74,7 +78,12 @@ class PettyCashWebController extends Controller
             'categories' => PettyCashConcept::orderBy('name')->pluck('name'),
             'branches'   => $branches,
             // Agencia por defecto: la del usuario
-            'my_branch'  => $request->user()->primaryBranch->first()?->id ?? $request->user()->assignedBranch?->id,
+            'my_branch'  => $myBranch,
+            // Agencia propuesta al importar: la del último movimiento registrado; se cambia en la pantalla
+            'import_branch' => PettyCashExpense::whereNotNull('branch_id')->latest('id')->value('branch_id') ?? $myBranch,
+            // Empresas a cuyo nombre puede estar el comprobante: la actual y las demás a las que tiene acceso
+            'companies'  => $companies->map(fn ($t) => ['id' => $t->id, 'name' => $t->company_name])->values(),
+            'tenant_id'  => current_tenant_id_or_null(),
             'employees'  => User::where('status', 'active')->orderBy('first_name')->get(['id', 'first_name', 'last_name', 'document_number'])
                 ->map(fn (User $u) => ['id' => $u->id, 'name' => $u->full_name, 'document' => $u->document_number]),
             // Quién autoriza: los apoderados con autorización de pagos (Firmas), administrables por empresa
@@ -159,7 +168,7 @@ class PettyCashWebController extends Controller
             }
             foreach ($rows as $row) {
                 $row['beneficiary'] ??= isset($found[$row['ruc']]) ? Str::limit($found[$row['ruc']], 150, '') : null;
-                $row['category'] = filled($row['category'] ?? null) ? PettyCashConcept::remember($row['category']) : null;
+                $row['category'] = PettyCashConcept::remember($row['category'], $row['expense_type']);
                 PettyCashExpense::create($row + ['receipt_number' => $next++, 'created_by' => $request->user()->id]);
             }
 
@@ -176,9 +185,13 @@ class PettyCashWebController extends Controller
      */
     public function preview(Request $request): JsonResponse
     {
-        [$rows, $invalid] = $this->checked($request);
+        [$rows, $invalid, $unmatched] = $this->checked($request);
+        $companies = $this->companies($request)->pluck('company_name', 'id');
+        $people = User::whereIn('id', array_filter(array_column($rows, 'responsible_id')))->get(['id', 'first_name', 'last_name'])->pluck('full_name', 'id');
 
         return response()->json([
+            // Nombres y conceptos que el sistema no reconoce: se eligen en la pantalla una sola vez
+            'unmatched' => $unmatched,
             'count'   => count($rows),
             'total'   => round(array_sum(array_map(fn ($r) => is_numeric($r['amount']) ? (float) $r['amount'] : 0, $rows)), 2),
             'valid'   => count($rows) - count($invalid),
@@ -186,6 +199,8 @@ class PettyCashWebController extends Controller
             'errors'  => array_values(array_slice($invalid, 0, 50)),
             'rows'    => array_map(fn ($line, $r) => [
                 'line' => $line, 'date' => $r['date'], 'document' => trim("{$r['document_type']} {$r['document_number']}"), 'ruc' => $r['ruc'],
+                'payment_method' => $r['payment_method'], 'expense_type' => $r['expense_type'], 'error' => $invalid[$line] ?? null,
+                'responsible' => $people[$r['responsible_id']] ?? $r['responsible_name'], 'billed_company' => $companies[$r['billed_tenant_id']] ?? null,
                 'beneficiary' => $r['beneficiary'], 'description' => $r['description'], 'category' => $r['category'],
                 'amount' => is_numeric($r['amount']) ? round((float) $r['amount'], 2) : null, 'ok' => ! isset($invalid[$line]),
             ], array_keys(array_slice($rows, 0, 200, true)), array_slice($rows, 0, 200, true)),
@@ -195,15 +210,20 @@ class PettyCashWebController extends Controller
     /**
      * Lee el archivo y revisa cada fila con las mismas reglas del registro manual y sin comprobantes repetidos.
      *
-     * @return array{0: array<int, array>, 1: array<int, string>} filas por N.º de fila del Excel y error por fila
+     * @return array{0: array<int, array>, 1: array<int, string>, 2: array{responsibles: list<string>, concepts: list<string>}} filas por N.º de fila del Excel, error por fila y lo que hay que elegir a mano
      */
     private function checked(Request $request): array
     {
         abort_unless(current_tenant_id_or_null(), 422, 'Elige una empresa.');
+        $companies = $this->companies($request);
         $request->validate([
             'file'     => ['required', 'file', 'mimes:xlsx,xls,csv,txt', 'max:5120'],
             'cash_box' => ['required', Rule::in(PettyCashExpense::CASH_BOXES)],
-        ], ['file.mimes' => 'Sube la plantilla en Excel (.xlsx, .xls) o CSV.'], ['file' => 'el archivo', 'cash_box' => 'la caja']);
+            'branch_id' => ['required', Rule::exists('branches', 'id')->where('tenant_id', current_tenant_id_or_null())],
+            'billed_tenant_id' => ['nullable', Rule::in($companies->pluck('id')->all())],
+            // Lo elegido en la revisión: {"responsibles": {nombre: id | "externo"}, "concepts": {concepto: tipo de gasto}}
+            'choices'  => ['nullable', 'json', 'max:60000'],
+        ], ['file.mimes' => 'Sube la plantilla en Excel (.xlsx, .xls) o CSV.'], ['file' => 'el archivo', 'cash_box' => 'la caja', 'branch_id' => 'la agencia', 'billed_tenant_id' => 'la empresa facturada']);
 
         try {
             $rows = PettyCashImport::rows($request->file('file')->getRealPath());
@@ -219,6 +239,13 @@ class PettyCashWebController extends Controller
 
         [$rules, $messages, $attributes] = self::rules();
         unset($rules['voucher']);
+        $rules['category'] = ['required', 'string', 'max:100'];
+        $rules['payment_method'] = ['required', Rule::in(PettyCashExpense::PAYMENT_METHODS)];
+        $rules['expense_type'] = ['nullable', Rule::in(PettyCashExpense::EXPENSE_TYPES)];
+        $messages['payment_method.in'] = 'El medio de pago no es ' . implode(', ', PettyCashExpense::PAYMENT_METHODS) . '.';
+        $messages['expense_type.in'] = 'El tipo de gasto no está en la lista.';
+        $attributes['category'] = 'la clasificación';
+        [$rows, $pending, $unmatched] = $this->resolve($rows, $request, $companies);
         $errors = [];
         $key = fn ($r) => Str::upper("{$r['document_type']}|{$r['document_number']}|{$r['ruc']}");
         // Comprobantes ya registrados en la empresa, en una sola consulta
@@ -226,11 +253,14 @@ class PettyCashWebController extends Controller
             ->get(['document_type', 'document_number', 'ruc'])->mapWithKeys(fn ($e) => [$key($e) => true])->all();
         foreach ($rows as $line => &$row) {
             $row['cash_box'] = $request->input('cash_box');
+            $row['branch_id'] = $request->integer('branch_id');
             $validator = Validator::make($row, $rules, $messages, $attributes);
             if ($row['currency'] !== 'PEN') {
                 $errors[$line] = "Fila {$line}: caja chica es en soles (moneda «{$row['currency']}»).";
             } elseif ($validator->fails()) {
                 $errors[$line] = "Fila {$line}: " . $validator->errors()->first();
+            } elseif (isset($pending[$line])) {
+                $errors[$line] = "Fila {$line}: {$pending[$line]}";
             } elseif ($row['document_number']) {
                 // Sin duplicados: el mismo comprobante no se registra dos veces
                 if (isset($seen[$key($row)])) {
@@ -242,7 +272,80 @@ class PettyCashWebController extends Controller
         }
         unset($row);
 
-        return [$rows, $errors];
+        return [$rows, $errors, $unmatched];
+    }
+
+    /**
+     * Responsable, empresa facturada y tipo de gasto de cada fila contra lo registrado. El responsable se reconoce por su
+     * nombre, por lo elegido ahora o por lo que se eligió para ese nombre en una importación anterior; el tipo de gasto, por
+     * la columna del Excel o por el habitual del concepto. Lo que no se reconoce no se adivina: se pide.
+     *
+     * @return array{0: array<int, array>, 1: array<int, string>, 2: array{responsibles: list<string>, concepts: list<string>}}
+     */
+    private function resolve(array $rows, Request $request, \Illuminate\Support\Collection $companies): array
+    {
+        $choices = json_decode((string) $request->input('choices'), true) ?: [];
+        $names = array_values(array_unique(array_filter(array_column($rows, 'responsible_name'))));
+        $people = $names ? User::get(['id', 'first_name', 'last_name'])->pluck('full_name', 'id')->all() : [];
+        $before = PettyCashExpense::whereIn('responsible_name', $names)->orderBy('id')->pluck('responsible_id', 'responsible_name')->all();
+        $responsible = [];
+        $unmatched = ['responsibles' => [], 'concepts' => []];
+        foreach ($names as $name) {
+            $id = PettyCashImport::person($name, $people);
+            if ($id || array_key_exists($name, $before)) {
+                $responsible[$name] = $id ?? $before[$name];
+                continue;
+            }
+            $unmatched['responsibles'][] = $name;
+            $choice = (string) data_get($choices['responsibles'] ?? [], [$name]);
+            if ($choice === 'externo') {
+                $responsible[$name] = null; // no es colaborador: queda su nombre
+            } elseif (isset($people[(int) $choice])) {
+                $responsible[$name] = (int) $choice;
+            }
+        }
+
+        $types = PettyCashConcept::whereNotNull('expense_type')->pluck('expense_type', 'name')->all();
+        $pending = [];
+        foreach ($rows as $line => &$row) {
+            $row['category'] = filled($row['category']) ? PettyCashConcept::normalize($row['category']) : null;
+            $concept = $row['category'];
+            if ($concept && ! $row['expense_type']) {
+                $row['expense_type'] = $types[$concept] ?? (in_array($concept, PettyCashExpense::EXPENSE_TYPES, true) ? $concept : null);
+                if (! $row['expense_type']) {
+                    $unmatched['concepts'][$concept] = $concept;
+                    $choice = data_get($choices['concepts'] ?? [], [$concept]);
+                    $row['expense_type'] = in_array($choice, PettyCashExpense::EXPENSE_TYPES, true) ? $choice : null;
+                }
+            }
+            $name = $row['responsible_name'];
+            $row['responsible_id'] = $name ? ($responsible[$name] ?? null) : null;
+
+            // Empresa del Excel por RUC o razón social; en blanco, la elegida para toda la importación
+            $company = $row['billed_company'];
+            $match = $company === null ? null : $companies->filter(fn ($t) => $t->ruc === $company || str_starts_with(PettyCashImport::key($t->company_name), PettyCashImport::key($company)));
+            $row['billed_tenant_id'] = $company === null ? ($request->integer('billed_tenant_id') ?: null) : ($match->count() === 1 ? $match->first()->id : null);
+            unset($row['billed_company']);
+
+            $pending[$line] = match (true) {
+                $company !== null && ! $row['billed_tenant_id'] => "la empresa «{$company}» no está entre tus empresas.",
+                $name && ! array_key_exists($name, $responsible) => "elige a qué colaborador corresponde «{$name}».",
+                $concept && ! $row['expense_type']               => "elige el tipo de gasto de «{$concept}».",
+                default                                          => null,
+            };
+        }
+        unset($row);
+        $unmatched['concepts'] = array_values($unmatched['concepts']);
+
+        return [$rows, array_filter($pending), $unmatched];
+    }
+
+    /** La empresa actual y las demás a las que esta persona tiene acceso */
+    private function companies(Request $request): \Illuminate\Support\Collection
+    {
+        $ids = \App\Modules\Core\Middleware\SetWebTenant::switchableTenants($request->user())->pluck('id')->push(current_tenant_id_or_null())->filter()->unique();
+
+        return \App\Modules\Core\Models\Tenant::whereIn('id', $ids)->orderBy('company_name')->get(['id', 'company_name', 'ruc']);
     }
 
     public function template(): BinaryFileResponse
@@ -303,6 +406,9 @@ class PettyCashWebController extends Controller
             'ruc'              => ['nullable', 'regex:/^(\d{8}|\d{11})$/'],
             'beneficiary_type' => ['nullable', Rule::in(PettyCashExpense::BENEFICIARY_TYPES)],
             'employee_id'      => [$colaborador ? 'required' : 'nullable', Rule::exists('users', 'id')->where('tenant_id', current_tenant_id_or_null())],
+            'responsible_id'   => ['nullable', Rule::exists('users', 'id')->where('tenant_id', current_tenant_id_or_null())],
+            // Al editar se respeta la que ya tenía, aunque quien edita no tenga acceso a esa empresa
+            'billed_tenant_id' => ['nullable', Rule::in($this->companies($request)->pluck('id')->push($current?->billed_tenant_id)->filter()->all())],
             'authorized_by_id' => ['nullable', Rule::exists('signatories', 'user_id')->where('tenant_id', current_tenant_id_or_null())->where('is_active', true)->where('can_authorize', true)],
         ]), $messages + [
             'document_number.required' => 'Con sustento, indica el número del comprobante.',
@@ -310,7 +416,7 @@ class PettyCashWebController extends Controller
             'employee_id.required'     => 'Elige al colaborador.',
         ], $names + ['branch_id' => 'la agencia', 'movement' => 'el movimiento', 'expense_type' => 'el tipo de gasto', 'category' => 'el concepto',
             'payment_method' => 'el medio de pago', 'currency' => 'la moneda', 'document_number' => 'el número de comprobante', 'ruc' => 'el DNI o RUC',
-            'employee_id' => 'el colaborador', 'authorized_by_id' => 'quién autoriza']);
+            'employee_id' => 'el colaborador', 'authorized_by_id' => 'quién autoriza', 'responsible_id' => 'el responsable', 'billed_tenant_id' => 'la empresa facturada']);
 
         if ($noSupport) {
             $data['document_number'] = null;
@@ -330,6 +436,12 @@ class PettyCashWebController extends Controller
             $data['employee_id'] = null;
         }
         $data['category'] = PettyCashConcept::remember($data['category']);
+        // Un responsable importado que no es colaborador conserva su nombre mientras no se elija a otro
+        if ($data['responsible_id'] ?? null) {
+            $data['responsible_name'] = Str::limit(User::find($data['responsible_id'])->full_name, 150, '');
+        } elseif ($current?->responsible_id) {
+            $data['responsible_name'] = null;
+        }
 
         return $data;
     }

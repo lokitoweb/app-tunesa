@@ -14,6 +14,7 @@ const props = defineProps({
     branches: { type: Array, default: () => [] },
     next_code: { type: String, default: null },
     collaborators: { type: Array, default: () => [] },
+    suppliers: { type: Array, default: () => [] },
 });
 
 const editing = !!props.requisition.id;
@@ -36,7 +37,18 @@ const form = useForm({
     is_express: !!props.requisition.is_express,
     amount: props.requisition.amount ?? '',
     items: props.requisition.items,
+    payment_kind: props.requisition.payment_kind || '',
+    supplier_id: props.requisition.supplier_id ?? '',
+    payment_due_date: props.requisition.payment_due_date || '',
+    payment_method: props.requisition.payment_method || 'TRANSFERENCIA',
+    currency: props.requisition.currency || 'PEN',
+    exchange_rate: props.requisition.exchange_rate ?? '',
+    invoice_number: props.requisition.invoice_number || '',
+    invoice_date: props.requisition.invoice_date || '',
 });
+// De pago (honorarios, seguros…): sin productos ni cotización; al aprobarse queda por programar en Tesorería
+const isPayment = computed(() => !!form.payment_kind);
+const today = new Date().toLocaleDateString('en-CA');
 
 // Agencia del maestro de sedes (sisgere ComboBox11): su dirección llena la sede y el lugar de entrega
 function onAgency() {
@@ -64,7 +76,8 @@ function onCollaborator() {
 
 function submit() {
     form.items = form.items.filter((i) => i.product.trim() !== '');
-    form.transform((d) => ({ ...d, vehicle_id: d.vehicle_id || null, requester_id: d.requester_id || null, requested_by: d.requester_id || savedName ? d.requested_by : '', area: d.requester_id || savedName ? d.area : '' }));
+    if (form.is_express) form.currency = 'PEN';
+    form.transform((d) => ({ ...d, payment_kind: d.payment_kind || null, classification: d.classification || null, vehicle_id: d.vehicle_id || null, requester_id: d.requester_id || null, requested_by: d.requester_id || savedName ? d.requested_by : '', area: d.requester_id || savedName ? d.area : '' }));
     if (editing) form.put(`/requisitions/${props.requisition.id}`);
     else form.post('/requisitions');
 }
@@ -78,11 +91,24 @@ const err = (k) => form.errors[k];
             <Link :href="editing ? `/requisitions/${requisition.id}` : '/requisitions'" class="btn btn-light" title="Volver"><i class="bi bi-arrow-left"></i></Link>
             <div>
                 <h1 class="h4 fw-bold mb-0">{{ editing ? `Editar ${requisition.code}` : 'Nuevo requerimiento' }}</h1>
-                <p class="text-body-secondary small mb-0">Lo revisa gerencia; luego logística detalla los productos, cotiza y emite la orden.</p>
+                <p class="text-body-secondary small mb-0">{{ isPayment ? 'Al aprobarse pasa a Tesorería para programar el pago: no lleva productos ni cotización.' : 'Lo revisa gerencia; luego logística detalla los productos, cotiza y emite la orden.' }}</p>
             </div>
         </div>
 
         <form novalidate @submit.prevent="submit">
+            <div class="card shadow-sm mb-3">
+                <div class="card-body">
+                    <label class="form-label small fw-semibold" for="rq-kind">¿Qué necesitas? *</label>
+                    <select id="rq-kind" v-model="form.payment_kind" class="form-select" :class="{ 'is-invalid': err('payment_kind') }">
+                        <option value="">Compra de productos o servicios (con cotización)</option>
+                        <optgroup label="Pagos sin productos ni cotización">
+                            <option v-for="(label, key) in options.payment_kinds" :key="key" :value="key">{{ label }}</option>
+                        </optgroup>
+                    </select>
+                    <div class="invalid-feedback">{{ err('payment_kind') }}</div>
+                </div>
+            </div>
+
             <!-- Express: gasto menor, lo valida la jefatura inmediata o contabilidad y va con un solo proveedor -->
             <div v-if="options.express_limit > 0 || form.is_express" class="card shadow-sm mb-3" :class="{ 'border-warning': form.is_express }">
                 <div class="card-body row g-3 align-items-center">
@@ -93,7 +119,7 @@ const err = (k) => form.errors[k];
                         </div>
                         <small class="text-body-secondary">Sin cotización formal ni aprobación de gerencia: lo valida tu jefatura inmediata o contabilidad.</small>
                     </div>
-                    <div v-if="form.is_express" class="col-md-5">
+                    <div v-if="form.is_express && !isPayment" class="col-md-5">
                         <label class="form-label small fw-semibold" for="rq-amount">Monto estimado (S/) *</label>
                         <input id="rq-amount" v-model="form.amount" type="number" min="0.01" step="0.01" :max="options.express_limit - 0.01" class="form-control" :class="{ 'is-invalid': err('amount') }" />
                         <div class="invalid-feedback">{{ err('amount') }}</div>
@@ -160,14 +186,65 @@ const err = (k) => form.errors[k];
                 </div>
             </div>
 
+            <div v-if="isPayment" class="card shadow-sm mb-3">
+                <div class="card-header bg-transparent fw-semibold">Datos del pago</div>
+                <div class="card-body row g-3">
+                    <div class="col-md-8">
+                        <label class="form-label small fw-semibold" for="rq-supplier">¿A quién se paga? *</label>
+                        <select id="rq-supplier" v-model="form.supplier_id" class="form-select" :class="{ 'is-invalid': err('supplier_id') }">
+                            <option value="" disabled>Elige…</option>
+                            <option v-for="s in suppliers" :key="s.id" :value="s.id">{{ s.name }} · {{ s.ruc }}</option>
+                        </select>
+                        <div class="invalid-feedback">{{ err('supplier_id') }}</div>
+                        <div class="form-text">Si no aparece, primero se registra en Proveedores con su RUC y su cuenta.</div>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label small fw-semibold" for="rq-due">Fecha de pago *</label>
+                        <input id="rq-due" v-model="form.payment_due_date" type="date" class="form-control" :class="{ 'is-invalid': err('payment_due_date') }" />
+                        <div class="invalid-feedback">{{ err('payment_due_date') }}</div>
+                    </div>
+                    <div class="col-6 col-md-4">
+                        <label class="form-label small fw-semibold" for="rq-pay-amount">Monto a pagar *</label>
+                        <input id="rq-pay-amount" v-model="form.amount" type="number" min="0.01" step="0.01" class="form-control" :class="{ 'is-invalid': err('amount') }" />
+                        <div class="invalid-feedback">{{ err('amount') }}</div>
+                    </div>
+                    <div class="col-6 col-md-4">
+                        <label class="form-label small fw-semibold" for="rq-currency">Moneda *</label>
+                        <input v-if="form.is_express" id="rq-currency" class="form-control" :value="options.currencies.PEN" readonly />
+                        <select v-else id="rq-currency" v-model="form.currency" class="form-select" :class="{ 'is-invalid': err('currency') }"><option v-for="(label, code) in options.currencies" :key="code" :value="code">{{ label }}</option></select>
+                        <div class="invalid-feedback">{{ err('currency') }}</div>
+                    </div>
+                    <div v-if="form.currency === 'USD' && !form.is_express" class="col-6 col-md-4">
+                        <label class="form-label small fw-semibold" for="rq-rate">Tipo de cambio *</label>
+                        <input id="rq-rate" v-model="form.exchange_rate" type="number" min="0" step="0.0001" class="form-control" placeholder="S/ por US$ 1" :class="{ 'is-invalid': err('exchange_rate') }" />
+                        <div class="invalid-feedback">{{ err('exchange_rate') }}</div>
+                    </div>
+                    <div class="col-6 col-md-4">
+                        <label class="form-label small fw-semibold" for="rq-method">Medio de pago *</label>
+                        <select id="rq-method" v-model="form.payment_method" class="form-select"><option v-for="m in options.payment_methods" :key="m" :value="m">{{ m }}</option></select>
+                    </div>
+                    <div class="col-6 col-md-4">
+                        <label class="form-label small fw-semibold" for="rq-docnum">N.º del comprobante</label>
+                        <input id="rq-docnum" v-model.trim="form.invoice_number" class="form-control font-monospace" maxlength="40" placeholder="E001-15" :class="{ 'is-invalid': err('invoice_number') }" />
+                        <div class="invalid-feedback">{{ err('invoice_number') }}</div>
+                    </div>
+                    <div class="col-6 col-md-4">
+                        <label class="form-label small fw-semibold" for="rq-docdate">Fecha del comprobante</label>
+                        <input id="rq-docdate" v-model="form.invoice_date" type="date" :max="today" class="form-control" :class="{ 'is-invalid': err('invoice_date') }" />
+                        <div class="invalid-feedback">{{ err('invoice_date') }}</div>
+                    </div>
+                    <div class="col-12 form-text mt-1">El PDF se adjunta después de registrar, en «Adjuntar comprobante».</div>
+                </div>
+            </div>
+
             <!-- Datos que la web suma al ERP: clasificación y prioridad (gerencia), vehículo del maestro y kilometraje -->
             <div class="card shadow-sm mb-3">
                 <div class="card-header bg-transparent fw-semibold">Datos adicionales</div>
                 <div class="card-body row g-3">
                     <div class="col-sm-6 col-lg-3">
-                        <label class="form-label small fw-semibold" for="rq-class">Clasificación *</label>
+                        <label class="form-label small fw-semibold" for="rq-class">Clasificación{{ isPayment ? '' : ' *' }}</label>
                         <select id="rq-class" v-model="form.classification" class="form-select" :class="{ 'is-invalid': err('classification') }">
-                            <option value="" disabled>Elige…</option>
+                            <option value="" :disabled="!isPayment">{{ isPayment ? '— Sin clasificación —' : 'Elige…' }}</option>
                             <option v-for="c in options.classifications" :key="c" :value="c">{{ c }}</option>
                         </select>
                         <div class="invalid-feedback">{{ err('classification') }}</div>
@@ -193,7 +270,7 @@ const err = (k) => form.errors[k];
                 </div>
             </div>
 
-            <div class="card shadow-sm mb-3">
+            <div v-if="!isPayment" class="card shadow-sm mb-3">
                 <div class="card-header bg-transparent">
                     <span class="fw-semibold">Productos y servicios{{ form.is_express ? ' *' : '' }}</span>
                     <span v-if="!form.is_express" class="small text-body-secondary d-block">Opcional: si solo escribes la glosa, logística los detalla después de la aprobación.</span>

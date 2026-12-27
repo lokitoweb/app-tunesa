@@ -174,10 +174,12 @@ class ReportWebController extends Controller
 
     private function pettyCashDetail(Carbon $from, Carbon $to): array
     {
-        return [['Recibo', 'Fecha', 'Caja', 'Concepto', 'Categoría', 'Beneficiario', 'RUC', 'Comprobante', 'N.º comprobante', 'Monto S/'],
-            PettyCashExpense::whereBetween('date', [$from->toDateString(), $to->toDateTimeString()])->orderBy('date')->orderBy('receipt_number')->limit(10000)->get()
+        return [['Recibo', 'Fecha', 'Caja', 'Concepto', 'Categoría', 'Beneficiario', 'RUC', 'Comprobante', 'N.º comprobante', 'Monto S/',
+            'Agencia', 'Tipo de gasto', 'Medio de pago', 'Responsable', 'Empresa facturada'],
+            PettyCashExpense::with(['branch:id,name', 'responsible:id,first_name,last_name', 'billedTenant:id,company_name'])->whereBetween('date', [$from->toDateString(), $to->toDateTimeString()])->orderBy('date')->orderBy('receipt_number')->limit(10000)->get()
                 ->map(fn ($e) => [$e->receipt_number, $e->date->format('d/m/Y'), $e->cash_box, $e->description, $e->category, $e->beneficiary, $e->ruc,
-                    $e->document_type, $e->document_number, (float) $e->amount])];
+                    $e->document_type, $e->document_number, (float) $e->amount,
+                    $e->branch?->name, $e->expense_type, $e->payment_method, $e->responsible?->full_name ?? $e->responsible_name, $e->billedTenant?->company_name])];
     }
 
     private function pettyCash(Carbon $from, Carbon $to): array

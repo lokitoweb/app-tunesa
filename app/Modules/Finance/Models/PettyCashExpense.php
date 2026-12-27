@@ -37,6 +37,7 @@ class PettyCashExpense extends Model
         'tenant_id', 'receipt_number', 'date', 'description', 'category', 'beneficiary', 'document_type', 'document_number',
         'ruc', 'amount', 'cash_box', 'voucher_path', 'created_by',
         'branch_id', 'movement', 'expense_type', 'payment_method', 'beneficiary_type', 'employee_id', 'authorized_by_id', 'currency',
+        'responsible_id', 'responsible_name', 'billed_tenant_id',
     ];
 
     protected $casts = ['date' => 'date', 'amount' => 'decimal:2'];
@@ -49,6 +50,18 @@ class PettyCashExpense extends Model
     public function creator(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by');
+    }
+
+    /** Colaborador responsable del gasto (distinto del proveedor o beneficiario) */
+    public function responsible(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'responsible_id');
+    }
+
+    /** Empresa a cuyo nombre se facturó */
+    public function billedTenant(): BelongsTo
+    {
+        return $this->belongsTo(\App\Modules\Core\Models\Tenant::class, 'billed_tenant_id');
     }
 
     public function authorizer(): BelongsTo

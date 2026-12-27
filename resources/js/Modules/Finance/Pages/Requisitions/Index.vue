@@ -121,6 +121,7 @@ const filtered = () => props.filters.search || props.filters.stage || props.filt
                     <option value="">Todos los tipos</option>
                     <option value="normal">Logística (con cotización)</option>
                     <option value="express">Express</option>
+                    <option value="payment">Honorarios, seguros y RR. HH.</option>
                     <option value="direct">Pago directo (PG)</option>
                 </select>
                 <select v-if="agencies.length" class="form-select w-auto" :value="filters.agency || ''" aria-label="Agencia" @change="go({ agency: $event.target.value || undefined })">
@@ -154,6 +155,7 @@ const filtered = () => props.filters.search || props.filters.stage || props.filt
                                 <div class="d-flex align-items-center gap-1">
                                     <Link :href="`/requisitions/${r.id}`" class="cell-code" @click.stop>{{ r.code }}</Link>
                                     <span v-if="r.is_express" class="status-pill tone-amber" title="Express"><i class="bi bi-lightning-charge-fill"></i>Express</span>
+                                    <span v-if="r.payment_kind" class="status-pill tone-blue">{{ r.payment_kind }}</span>
                                     <span v-if="r.is_direct" class="status-pill tone-blue" title="Pago directo de Tesorería">PG</span>
                                 </div>
                                 <div class="cell-sub tabular">{{ r.requested_at }}</div>
@@ -162,7 +164,7 @@ const filtered = () => props.filters.search || props.filters.stage || props.filt
                                 <div class="min-w-0">
                                     <!-- Glosa completa al pasar el cursor (ADJ3), sin abrir el requerimiento -->
                                     <div class="cell-title fw-medium glosa-clamp" :title="r.detail">{{ r.detail }}</div>
-                                    <div class="cell-sub">{{ r.classification }} · {{ r.items_count }} ítem(s)</div>
+                                    <div class="cell-sub">{{ r.payment_kind ? 'Sin cotización' : `${r.classification || 'Sin clasificación'} · ${r.items_count} ítem(s)` }}</div>
                                 </div>
                             </td>
                             <td data-label="Solicita" class="text-nowrap">

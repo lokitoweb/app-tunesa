@@ -46,10 +46,18 @@ const go = (period, concept = props.concept) => router.get('/payroll-payments', 
 // Personal sin el pago del periodo: monto, banco, cuenta y CCI editables (en blanco no cambia la cuenta del legajo)
 const picked = ref([]);
 const grid = useForm({ period: props.period, concept: props.concept, rows: [] });
-const toLines = (staff) => staff.map((s) => ({ ...s, bank_name: '', bank_account_number: '', interbank_code: '', amount: s.amount ?? '' }));
+// Al aprobar una cuenta llega la lista otra vez: lo que ya se escribió en la grilla no se pierde
+const toLines = (staff, typed = {}) => staff.map((s) => ({ ...s, bank_name: '', bank_account_number: '', interbank_code: '', amount: s.amount ?? '', ...typed[s.employee_id] }));
 const lines = ref(toLines(props.staff));
+let shown = `${props.period}|${props.concept}`;
 // Al generar, cambiar de periodo o de concepto llegan otros datos: la grilla y lo marcado se rehacen
-watch(() => props.staff, (staff) => { lines.value = toLines(staff); });
+watch(() => props.staff, (staff) => {
+    const now = `${props.period}|${props.concept}`;
+    const typed = now === shown ? Object.fromEntries(lines.value.map((l) => [l.employee_id, { amount: l.amount, bank_name: l.bank_name, bank_account_number: l.bank_account_number, interbank_code: l.interbank_code }])) : {};
+    if (now !== shown) grid.clearErrors();
+    shown = now;
+    lines.value = toLines(staff, typed);
+});
 watch(() => props.payments, () => { picked.value = []; });
 const toGenerate = computed(() => lines.value.filter((l) => Number(l.amount) > 0));
 function generate() {
@@ -59,10 +67,28 @@ function generate() {
     grid.rows = toGenerate.value.map((l) => ({ employee_id: l.employee_id, amount: l.amount, bank_name: l.bank_name, bank_account_number: l.bank_account_number, interbank_code: l.interbank_code }));
     grid.post('/payroll-payments/generate', { preserveScroll: true });
 }
+// El error es de quien se envió en esa posición, aunque después cambien los montos y con ellos la lista
 const rowError = (l) => {
-    const i = toGenerate.value.indexOf(l);
+    const i = grid.rows.findIndex((r) => r.employee_id === l.employee_id);
     return i < 0 ? null : ['employee_id', 'amount', 'bank_account_number', 'interbank_code'].map((f) => grid.errors[`rows.${i}.${f}`]).find(Boolean);
 };
+// Cuenta del legajo: RR. HH. la aprueba u observa aquí mismo (misma revisión que en el legajo); aprobada, no se vuelve a pedir mientras no cambie
+const ACCOUNT = { none: ['Sin cuenta', 'tone-rose'], pending: ['Cuenta por aprobar', 'tone-amber'], rejected: ['Cuenta observada', 'tone-rose'], verified: ['Cuenta aprobada', 'tone-emerald'] };
+const reviewing = ref(null);
+const accountReview = useForm({ decision: 'verified', reason: '' });
+function openReview(l) {
+    accountReview.reset();
+    accountReview.clearErrors();
+    reviewing.value = l;
+}
+function reviewAccount(decision) {
+    accountReview.decision = decision;
+    accountReview.post(`/employees/${reviewing.value.employee_id}/file/payment-review`, { preserveScroll: true, preserveState: true,
+        onSuccess: () => {
+            grid.clearErrors(`rows.${grid.rows.findIndex((r) => r.employee_id === reviewing.value.employee_id)}.employee_id`);
+            reviewing.value = null;
+        } });
+}
 // Selección de a quién pagar: SUELDOS A PAGAR es la suma en vivo de los marcados
 const schedulable = computed(() => props.payments.filter((p) => p.can_schedule));
 const toPay = computed(() => props.payments.filter((p) => picked.value.includes(p.installment_id)).reduce((s, p) => s + p.amount - p.paid, 0));
@@ -99,7 +125,8 @@ const setPeriod = (y, m) => go(`${y}-${m}`);
             <div class="page-actions">
                 <Link v-if="can.employees" href="/employees" class="btn btn-light border"><i class="bi bi-people me-1"></i>Colaboradores</Link>
                 <a v-if="can.employees" :href="`/finance-reports/employees?from=${today}&to=${today}&regime=all`" class="btn btn-light border" title="Listado de colaboradores en Excel (Crcolaboradores)"><i class="bi bi-printer me-1"></i>Reportes</a>
-                <Link v-if="can.requisitions" href="/requisitions?search=RRHH" class="btn btn-light border"><i class="bi bi-journal-text me-1"></i>Requerimientos</Link>
+                <Link v-if="can.requisitions" href="/requisitions?kind=payment" class="btn btn-light border"><i class="bi bi-journal-text me-1"></i>Requerimientos</Link>
+                <Link v-if="can.requisitions" href="/requisitions/create?kind=SEGUROS" class="btn btn-light border" title="Seguros y otros pagos: sin productos ni cotización"><i class="bi bi-plus-lg me-1"></i>Requerimiento de pago</Link>
                 <button type="button" class="btn btn-primary" @click="open"><i class="bi bi-file-earmark-spreadsheet me-1"></i>Planilla</button>
             </div>
         </header>
@@ -171,12 +198,16 @@ const setPeriod = (y, m) => go(`${y}-${m}`);
                     <div v-if="grid.errors.rows" class="alert alert-danger small m-2 py-2">{{ grid.errors.rows }}</div>
                     <div class="table-responsive" style="max-height: 420px">
                         <table class="table table-sm data-table align-middle mb-0">
-                            <thead><tr><th>Colaborador</th><th>Sede</th><th>Cargo</th><th style="width: 130px" class="text-end">Monto a depositar</th><th>Correo</th><th>Banco</th><th>Nro. cuenta</th><th>CCI</th></tr></thead>
+                            <thead><tr><th>Colaborador</th><th>Sede</th><th>Cargo</th><th style="width: 130px" class="text-end">Monto a depositar</th><th>Correo</th><th style="min-width: 130px">Banco</th><th style="min-width: 170px">Nro. cuenta</th><th style="min-width: 200px">CCI</th></tr></thead>
                             <tbody>
                                 <tr v-for="l in lines" :key="l.employee_id" :class="{ 'is-overdue': rowError(l) }">
                                     <td>
                                         <div class="cell-title">{{ l.employee }}</div>
-                                        <div class="cell-sub">DNI {{ l.dni }}<span v-if="!l.verified" class="status-pill tone-amber ms-1">Cuenta sin verificar</span></div>
+                                        <div class="cell-sub">DNI {{ l.dni }}<span class="status-pill ms-1" :class="ACCOUNT[l.account_status][1]" :title="l.account_status !== 'pending' && l.reviewed ? `Revisó ${l.reviewed}` : ''">{{ ACCOUNT[l.account_status][0] }}</span></div>
+                                        <div v-if="can.verify && !['none', 'verified'].includes(l.account_status)" class="small">
+                                            <button v-if="l.can_verify" type="button" class="btn btn-link btn-sm p-0" @click="openReview(l)">Revisar y aprobar cuenta</button>
+                                        </div>
+                                        <div v-if="can.verify && l.account_status === 'none'" class="cell-sub">Escribe su banco y su cuenta en esta fila, o complétala en su <Link :href="`/employees/${l.employee_id}/file`">legajo</Link>.</div>
                                         <div v-if="rowError(l)" class="small text-danger">{{ rowError(l) }}</div>
                                     </td>
                                     <td class="small">{{ l.branch || '—' }}<div class="cell-sub">{{ l.city }}</div></td>
@@ -288,6 +319,26 @@ const setPeriod = (y, m) => go(`${y}-${m}`);
                     <button type="submit" form="pp-import-form" class="btn btn-primary" :disabled="form.processing || !form.file">
                         <span v-if="form.processing" class="spinner-border spinner-border-sm me-1"></span>Enviar a Tesorería
                     </button>
+                </template>
+            </AppModal>
+            <AppModal :show="!!reviewing" title="Revisar cuenta" :busy="accountReview.processing" @close="reviewing = null">
+                <template v-if="reviewing">
+                    <dl class="row small mb-3">
+                        <dt class="col-4 text-body-secondary fw-normal">Colaborador</dt><dd class="col-8 fw-semibold">{{ reviewing.employee }} <span class="cell-sub">DNI {{ reviewing.dni }}</span></dd>
+                        <dt class="col-4 text-body-secondary fw-normal">Banco</dt><dd class="col-8">{{ reviewing.bank || '—' }}</dd>
+                        <dt class="col-4 text-body-secondary fw-normal">Cuenta</dt><dd class="col-8 font-monospace">{{ reviewing.account || '—' }}</dd>
+                        <dt class="col-4 text-body-secondary fw-normal">CCI</dt><dd class="col-8 font-monospace">{{ reviewing.cci || '—' }}</dd>
+                        <template v-if="reviewing.account_status === 'rejected'"><dt class="col-4 text-body-secondary fw-normal">Observada</dt><dd class="col-8">{{ reviewing.rejection }}<span class="cell-sub d-block">{{ reviewing.reviewed }}</span></dd></template>
+                    </dl>
+                    <label class="form-label small" for="pp-reason">Motivo (solo si la observas)</label>
+                    <input id="pp-reason" v-model="accountReview.reason" class="form-control" maxlength="255" :class="{ 'is-invalid': accountReview.errors.reason }" />
+                    <div class="invalid-feedback">{{ accountReview.errors.reason }}</div>
+                    <p class="small text-body-secondary mt-3 mb-0">Aprobada, se paga a esta cuenta sin volver a pedirlo mientras no cambie. Queda registrado quién la aprobó y cuándo. <Link :href="`/employees/${reviewing.employee_id}/file`">Ver legajo</Link></p>
+                </template>
+                <template #footer>
+                    <button type="button" class="btn btn-outline-danger me-auto" :disabled="accountReview.processing" @click="reviewAccount('rejected')">Observar</button>
+                    <button type="button" class="btn btn-light border" @click="reviewing = null">Cancelar</button>
+                    <button type="button" class="btn btn-primary" :disabled="accountReview.processing" @click="reviewAccount('verified')">Aprobar cuenta</button>
                 </template>
             </AppModal>
             <AppModal :show="showSchedule" title="Programar pago" :busy="scheduling.processing" @close="showSchedule = false">

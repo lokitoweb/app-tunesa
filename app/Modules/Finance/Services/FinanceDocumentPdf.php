@@ -25,13 +25,13 @@ final class FinanceDocumentPdf
         $isPurchase = (bool) $r->purchase_order_number;
 
         return self::render([
-            'title'     => $isPurchase ? 'ORDEN DE COMPRA' : ($r->service_order_number ? 'ORDEN DE SERVICIO' : 'PAGO DIRECTO'),
+            'title'     => $isPurchase ? 'ORDEN DE COMPRA' : ($r->service_order_number ? 'ORDEN DE SERVICIO' : ($r->payment_kind ? mb_strtoupper(\App\Modules\Finance\Models\Requisition::PAYMENT_KINDS[$r->payment_kind]) : 'PAGO DIRECTO')),
             'number'    => $r->orderNumber(),
             'date'      => $r->ordered_at?->timezone(tenant_timezone())->format('d/m/Y'),
             'tenant'    => $r->tenant,
             'supplier'  => $r->supplier,
             'rows'      => [
-                ['Requerimiento', $r->is_direct_payment ? null : $r->code()], ['Documento', $r->is_direct_payment ? $r->invoice_number : null], ['Detalle', $r->detail], $r->position ? ['Cargo', $r->position] : ['Área', $r->area], ['Placa', $r->plate],
+                ['Requerimiento', $r->is_direct_payment ? null : $r->code()], ['Documento', $r->is_direct_payment || $r->payment_kind ? $r->invoice_number : null], ['Detalle', $r->detail], $r->position ? ['Cargo', $r->position] : ['Área', $r->area], ['Placa', $r->plate],
                 ['Condición', trim("{$r->payment_terms} · {$r->payment_method}", ' ·')], ['Cuotas', $r->installments],
                 ['Descuento', (float) $r->discount_amount > 0 ? '− ' . self::money($r->currency, $r->discount_amount) : null],
                 ['Detracción', $r->detraction_reason ? "{$r->detraction_reason} - " . config("finance.detraction_reasons.{$r->detraction_reason}.0")

@@ -19,7 +19,7 @@ class PaymentAuthorizationController extends Controller
     {
         abort_unless(Signatory::canAuthorize($request->user()), 403, 'Solo la persona designada por la empresa autoriza pagos.');
 
-        $pending = PaymentInstallment::with('requisition:id,code,series,number,detail,currency,supplier_id,purchase_order_number,service_order_number,invoice_number,installments',
+        $pending = PaymentInstallment::with('requisition:id,code,series,number,detail,currency,supplier_id,purchase_order_number,service_order_number,invoice_number,installments,payment_kind,ordered_at',
             'requisition.supplier:id,name,ruc')
             ->where('status', 'pending')->whereNotNull('scheduled_for')->whereNull('authorized_at')
             ->orderBy('scheduled_for')->limit(200)->get()

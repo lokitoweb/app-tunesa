@@ -36,6 +36,16 @@ class Requisition extends Model
         'LIQUIDACION'   => 'Liquidación de beneficios sociales',
     ];
 
+    /**
+     * Requerimientos de pago: no se cotizan ni llevan productos. Al aprobarlos quedan por programar en Tesorería,
+     * con la autorización de siempre (informe de pruebas Esolutionsnet, HAL-01 y HAL-04).
+     */
+    public const PAYMENT_KINDS = [
+        'HONORARIOS' => 'Recibo por honorarios',
+        'SEGUROS'    => 'Seguros',
+        'RRHH'       => 'Otros pagos de RR. HH.',
+    ];
+
     /** Tope del Requerimiento Express (soles, exclusivo) si la empresa no fijó el suyo */
     public const EXPRESS_LIMIT = 600;
 
@@ -68,7 +78,7 @@ class Requisition extends Model
         'detraction_number', 'detraction_amount', 'detraction_percent', 'detraction_reason',
         'installments', 'attachments', 'fixed_cost_id', 'discount_amount',
         'prices_include_igv', 'igv_rate', 'taxable_amount', 'igv_amount', 'is_direct_payment', 'advance_amount',
-        'quote_payment_terms', 'delivery_mode', 'quote_notes', 'cash_flow_concept',
+        'quote_payment_terms', 'delivery_mode', 'quote_notes', 'cash_flow_concept', 'payment_kind', 'payment_due_date',
     ];
 
     protected $casts = [
@@ -77,6 +87,7 @@ class Requisition extends Model
         'ordered_at'     => 'datetime',
         'received_at'    => 'datetime',
         'invoice_date'   => 'date',
+        'payment_due_date' => 'date',
         'amount'         => 'decimal:2',
         'exchange_rate'  => 'decimal:4',
         'amount_payable' => 'decimal:2',
@@ -266,7 +277,7 @@ class Requisition extends Model
 
     public function orderNumber(): ?string
     {
-        // Pago de RRHH (PL de la planilla) o pago directo de Tesorería (PG): su documento es su propio código
-        return $this->purchase_order_number ?: $this->service_order_number ?: ($this->isPayroll() || $this->is_direct_payment ? $this->code() : null);
+        // Pago de RRHH (PL de la planilla), pago directo de Tesorería (PG) o requerimiento de pago aprobado: su documento es su propio código
+        return $this->purchase_order_number ?: $this->service_order_number ?: ($this->isPayroll() || $this->is_direct_payment || ($this->payment_kind && $this->ordered_at) ? $this->code() : null);
     }
 }

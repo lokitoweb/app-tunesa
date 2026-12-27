@@ -25,15 +25,11 @@ const stage = computed(() => props.stages[r.value.stage] || ['—', 'secondary']
 const today = new Date().toLocaleDateString('en-CA') // fecha local (toISOString es UTC: después de las 19:00 en Lima daría mañana);
 
 
-// Pasos del flujo para la línea de tiempo
-const steps = [
-    ['requested', 'Solicitado'],
-    ['approved', 'Aprobado'],
-    ['quoting', 'Cotización'],
-    ['ordered', 'Orden emitida'],
-    ['paid', 'Pagado'],
-];
-const stepIndex = computed(() => steps.findIndex(([k]) => k === r.value.stage));
+// Pasos del flujo para la línea de tiempo; el de pago no se cotiza: aprobado, ya está en Tesorería
+const steps = computed(() => (r.value.payment_kind
+    ? [['requested', 'Solicitado'], ['ordered', 'Aprobado, en Tesorería'], ['paid', 'Pagado']]
+    : [['requested', 'Solicitado'], ['approved', 'Aprobado'], ['quoting', 'Cotización'], ['ordered', 'Orden emitida'], ['paid', 'Pagado']]));
+const stepIndex = computed(() => steps.value.findIndex(([k]) => k === r.value.stage));
 
 // ---------------------------------------------------------------- revisión
 const review = useForm({ decision: 'approved', notes: '' });
@@ -263,6 +259,7 @@ function emitOrder() {
                         <span class="font-monospace">{{ requisition.code }}</span>
                         <span class="badge fs-6" :class="`bg-${stage[1]}-subtle text-${stage[1]}-emphasis`">{{ stage[0] }}</span>
                         <span v-if="requisition.is_express" class="badge fs-6 text-bg-warning" title="Gasto menor: un solo proveedor, valida la jefatura o contabilidad"><i class="bi bi-lightning-charge-fill"></i> Express</span>
+                        <span v-if="requisition.payment_kind" class="badge fs-6 bg-primary-subtle text-primary-emphasis">{{ requisition.payment_kind }}</span>
                     </h1>
                     <p class="text-body-secondary small mb-0">{{ requisition.requested_at }} · {{ requisition.requested_by }}<span v-if="requisition.position || requisition.area"> · {{ requisition.position || requisition.area }}</span></p>
                 </div>
@@ -335,13 +332,19 @@ function emitOrder() {
         </div>
 
         <div class="row g-3">
-            <div class="col-lg-7">
+            <div :class="requisition.payment_kind ? 'col-12' : 'col-lg-7'">
                 <div class="card shadow-sm mb-3">
                     <div class="card-header bg-transparent fw-semibold">Detalle</div>
                     <div class="card-body">
                         <p class="mb-3" style="white-space: pre-line"><span v-for="(p, n) in segments(requisition.detail || '', requisition.detail_format)" :key="n" :style="styleOf(p)">{{ p.text }}</span></p>
                         <dl class="row small mb-0">
-                            <dt class="col-sm-4 text-body-secondary fw-normal">Clasificación</dt><dd class="col-sm-8">{{ requisition.classification || 'La pone logística' }}</dd>
+                            <dt class="col-sm-4 text-body-secondary fw-normal">Clasificación</dt><dd class="col-sm-8">{{ requisition.classification || (requisition.payment_kind ? '—' : 'La pone logística') }}</dd>
+                            <template v-if="requisition.payment_kind">
+                                <dt class="col-sm-4 text-body-secondary fw-normal">Se paga a</dt><dd class="col-sm-8">{{ requisition.supplier?.name }} <span class="font-monospace text-body-secondary">{{ requisition.supplier?.ruc }}</span></dd>
+                                <dt class="col-sm-4 text-body-secondary fw-normal">Monto</dt><dd class="col-sm-8 fw-semibold">{{ money(requisition.amount, requisition.currency) }}</dd>
+                                <dt class="col-sm-4 text-body-secondary fw-normal">Fecha de pago</dt><dd class="col-sm-8">{{ requisition.payment_due_date }} · {{ requisition.payment_method }}</dd>
+                                <template v-if="requisition.invoice.number"><dt class="col-sm-4 text-body-secondary fw-normal">Comprobante</dt><dd class="col-sm-8">{{ requisition.invoice.number }}<span v-if="requisition.invoice.date"> · {{ requisition.invoice.date }}</span></dd></template>
+                            </template>
                             <dt class="col-sm-4 text-body-secondary fw-normal">Prioridad</dt><dd class="col-sm-8">{{ requisition.priority }}</dd>
                             <template v-if="requisition.plate"><dt class="col-sm-4 text-body-secondary fw-normal">Placa / km</dt><dd class="col-sm-8">{{ requisition.plate }} · {{ requisition.km || '—' }}</dd></template>
                             <template v-if="requisition.site"><dt class="col-sm-4 text-body-secondary fw-normal">Sede</dt><dd class="col-sm-8">{{ requisition.site }}</dd></template>
@@ -401,7 +404,7 @@ function emitOrder() {
                 <div v-if="['ordered', 'paid'].includes(requisition.stage)" class="card border-success shadow-sm mb-3">
                     <div class="card-header bg-success-subtle fw-semibold d-flex flex-wrap justify-content-between align-items-center gap-2">
                         <span>
-                            <i class="bi bi-receipt me-1"></i>{{ requisition.purchase_order_number ? 'Orden de compra' : requisition.service_order_number ? 'Orden de servicio' : 'Pago directo de Tesorería' }}
+                            <i class="bi bi-receipt me-1"></i>{{ requisition.purchase_order_number ? 'Orden de compra' : requisition.service_order_number ? 'Orden de servicio' : requisition.payment_kind ? 'Pago enviado a Tesorería' : 'Pago directo de Tesorería' }}
                             <span class="font-monospace">{{ requisition.order_number }}</span>
                         </span>
                         <a :href="`/requisitions/${requisition.id}/order.pdf`" target="_blank" rel="noopener" class="btn btn-sm btn-outline-success"><i class="bi bi-filetype-pdf me-1"></i>PDF firmado</a>
@@ -522,7 +525,7 @@ function emitOrder() {
             </div>
 
             <!-- Cotizaciones -->
-            <div class="col-lg-5">
+            <div v-if="!requisition.payment_kind" class="col-lg-5">
                 <!-- Solicitud de cotización a proveedores (FrmReq › SC) -->
                 <div v-if="can.purchase && (['approved', 'quoting'].includes(requisition.stage) || requisition.quote_requests.length)" class="card shadow-sm mb-3">
                     <div class="card-header bg-transparent d-flex justify-content-between align-items-center">

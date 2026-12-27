@@ -32,7 +32,7 @@ class RequisitionPaid extends AppNotification
             $r->supplier?->name,
             ($r->is_direct_payment ? '' : "armada {$this->installment->installment}: ") . FinanceDocumentPdf::money($r->currency, $this->amount),
             $this->operation ? "op. {$this->operation}" : null,
-            $r->is_direct_payment && ! $r->invoice_path ? 'sin factura: regularízala' : null,
+            ($r->is_direct_payment || $r->payment_kind) && ! $r->invoice_path ? 'sin factura: regularízala' : null,
         ]);
 
         return implode(' · ', $parts) . " · {$r->detail}";
