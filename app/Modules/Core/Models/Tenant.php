@@ -185,16 +185,6 @@ class Tenant extends Model
         return self::where('custom_domain', strtolower($host))->first();
     }
 
-    /**
-     * Determina si el plan de prueba está vigente.
-     */
-    public function isOnTrial(): bool
-    {
-        return $this->plan === 'trial'
-            && $this->trial_ends_at
-            && $this->trial_ends_at->isFuture();
-    }
-
     /** Palabras que no aportan iniciales ("Transportes de la Costa S.A.C." -> TC) */
     private const CODE_STOPWORDS = ['DE', 'DEL', 'LA', 'LAS', 'LOS', 'EL', 'Y', 'E', 'EN', 'S', 'A', 'C', 'R', 'L', 'SA', 'SAC', 'SAA', 'SRL', 'EIRL'];
 

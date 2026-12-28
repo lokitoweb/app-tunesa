@@ -28,16 +28,6 @@ class EmployeeTransfer extends Model
         return $this->belongsTo(Tenant::class, 'to_tenant_id');
     }
 
-    public function fromUser(): BelongsTo
-    {
-        return $this->belongsTo(User::class, 'from_user_id')->withoutGlobalScopes();
-    }
-
-    public function toUser(): BelongsTo
-    {
-        return $this->belongsTo(User::class, 'to_user_id')->withoutGlobalScopes();
-    }
-
     public function creator(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by')->withoutGlobalScopes();

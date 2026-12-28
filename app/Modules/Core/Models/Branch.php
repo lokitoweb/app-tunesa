@@ -196,17 +196,6 @@ class Branch extends Model
             : CompanyConfiguration::forTenantId($this->tenant_id)->flagsOutOfGeofence();
     }
 
-    /**
-     * Retorna las coordenadas como array [lat, lng].
-     */
-    public function getCoordinates(): array
-    {
-        return [
-            'latitude'  => (float) $this->latitude,
-            'longitude' => (float) $this->longitude,
-        ];
-    }
-
     /** Sucursales que puede ver $viewer: todas o solo las que supervisa */
     public function scopeVisibleTo($query, User $viewer)
     {

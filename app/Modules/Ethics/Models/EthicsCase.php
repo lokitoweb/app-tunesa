@@ -133,19 +133,9 @@ class EthicsCase extends Model
         return (bool) $this->identified;
     }
 
-    public function isAnonymousWeb(): bool
-    {
-        return ! $this->identified;
-    }
-
     public function originLabel(): string
     {
         return $this->identified ? 'App móvil (Identidad reservada)' : 'Web anónima (Sin rastro)';
-    }
-
-    public function tenantName(): string
-    {
-        return $this->tenant?->company_name ?? 'Empresa';
     }
 
     public function statusTone(): string

@@ -53,9 +53,4 @@ class PensionRate extends Model
             default => null,
         };
     }
-
-    public function totalPct(): float
-    {
-        return $this->contribution_pct + $this->insurance_pct + $this->commission_pct;
-    }
 }

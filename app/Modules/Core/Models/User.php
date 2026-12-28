@@ -22,7 +22,6 @@ use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Illuminate\Auth\Events\PasswordReset;
 use Illuminate\Support\Str;
-use Illuminate\Validation\Rules\Password as PasswordRule;
 use Laravel\Sanctum\HasApiTokens;
 
 /**
@@ -197,11 +196,6 @@ class User extends Authenticatable
         return $this->belongsTo(Role::class, 'custom_role_id');
     }
 
-    public function roleModel(): BelongsTo
-    {
-        return $this->belongsTo(Role::class, 'role', 'slug')->whereNull('roles.tenant_id');
-    }
-
     public function employeeShifts(): HasMany
     {
         return $this->hasMany(EmployeeShift::class);
@@ -246,21 +240,6 @@ class User extends Authenticatable
         return $this->role === 'super_admin';
     }
 
-    public function isCompanyAdmin(): bool
-    {
-        return $this->role === 'company_admin';
-    }
-
-    public function isHrManager(): bool
-    {
-        return $this->role === 'hr_manager';
-    }
-
-    public function isSupervisor(): bool
-    {
-        return $this->role === 'supervisor';
-    }
-
     /**
      * Régimen de pago: en planilla o por recibo por honorarios (4.ª categoría). Honorarios = contrato
      * "contractor" (locación de servicios). Las relaciones de personal para inspección salen solo
@@ -281,11 +260,6 @@ class User extends Authenticatable
             'honorarios' => $query->where('contract_type', 'contractor'),
             default      => $query,
         };
-    }
-
-    public function isEmployee(): bool
-    {
-        return $this->role === 'employee';
     }
 
     /**
@@ -430,14 +404,6 @@ class User extends Authenticatable
         return $this->isSuperAdmin() || in_array($permission, $this->permissionSlugs(), true);
     }
 
-    /**
-     * Verifica si el usuario puede administrar recursos del tenant.
-     */
-    public function canManageTenant(): bool
-    {
-        return in_array($this->role, ['company_admin', 'hr_manager']);
-    }
-
     public function roleRank(): int
     {
         return self::ROLE_RANKS[$this->role] ?? 0;
@@ -464,12 +430,6 @@ class User extends Authenticatable
     public function canManage(User $other): bool
     {
         return $this->id === $other->id || $this->canAssignRole($other->role);
-    }
-
-    /** Reglas de la nueva contraseña al restablecerla (API y panel web) */
-    public static function resetPasswordRule(): PasswordRule
-    {
-        return PasswordRule::min(8)->letters()->numbers();
     }
 
     /**

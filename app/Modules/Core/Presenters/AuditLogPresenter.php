@@ -97,11 +97,6 @@ class AuditLogPresenter
         return array_key_exists('changes', $meta) && is_array($meta['changes']);
     }
 
-    public function hasChanges(): bool
-    {
-        return $this->changes() !== [];
-    }
-
     /** Contexto (formato nuevo) o el meta plano de filas antiguas, sin secretos */
     public function context(): array
     {

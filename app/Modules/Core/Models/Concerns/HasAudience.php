@@ -25,11 +25,6 @@ trait HasAudience
         return $query->whereHas('audienceTargets', fn (Builder $q) => Audience::matching($q, $user));
     }
 
-    public function isVisibleTo(User $user): bool
-    {
-        return Audience::matching($this->audienceTargets()->getQuery(), $user)->exists();
-    }
-
     /** Reemplaza las reglas: [['type' => 'branch', 'id' => 3, 'value' => null], ...] */
     public function syncAudience(array $targets): void
     {
