@@ -14,6 +14,7 @@ const to = ref(props.to);
 const invalid = computed(() => !from.value || !to.value || to.value < from.value);
 const plate = ref('');
 // Centro de costos: con placa, solo ese vehículo (crcentro_c); sin placa, el general (Crcentroc_gen)
+const vehiclesUrl = () => `/finance-reports/vehicles?${new URLSearchParams({ month: from.value.slice(0, 7), plate: plate.value.trim() })}`;
 const url = (key) => `/finance-reports/${key}?${new URLSearchParams({ from: from.value, to: to.value, ...(key === 'cost_center' && plate.value.trim() ? { plate: plate.value.trim() } : {}) })}`;
 </script>
 
@@ -47,7 +48,7 @@ const url = (key) => `/finance-reports/${key}?${new URLSearchParams({ from: from
                 <div class="d-flex justify-content-between align-items-center gap-2 mt-auto pt-1">
                     <span class="status-pill tone-neutral font-monospace d-block text-truncate min-w-0" style="line-height: 22px" :title="`Equivale a ${r.legacy} del sistema anterior`">{{ r.legacy }}</span>
                     <div class="d-flex gap-2 flex-shrink-0">
-                    <Link v-if="r.key === 'cost_center'" :href="`/finance-reports/vehicles?${new URLSearchParams({ month: from.slice(0, 7), plate: plate.trim() })}`" class="btn btn-sm btn-light border"><i class="bi bi-eye me-1"></i>Ver</Link>
+                    <Link v-if="r.key === 'cost_center'" :href="vehiclesUrl()" class="btn btn-sm btn-light border"><i class="bi bi-eye me-1"></i>Ver</Link>
                     <a :href="invalid ? undefined : url(r.key)" class="btn btn-sm btn-light border flex-shrink-0 text-nowrap" :class="{ disabled: invalid }" :aria-disabled="invalid"><i class="bi bi-download me-1"></i>Excel</a>
                     </div>
                 </div>

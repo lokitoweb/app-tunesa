@@ -49,4 +49,17 @@ class PanelUiPolishTest extends TestCase
         // Sucursales usa la barra de filtros común (filter-row + search-field)
         $this->actingAs($admin)->get('/branches')->assertOk()->assertSee('class="filter-row', false)->assertSee('class="search-field"', false);
     }
+
+    /** Vue no da acceso a las variables del navegador dentro de <template>: la pantalla compila, pero abre en blanco */
+    public function test_vue_templates_do_not_use_browser_globals(): void
+    {
+        $bad = [];
+        foreach (\Illuminate\Support\Facades\File::allFiles(resource_path('js')) as $file) {
+            if ($file->getExtension() === 'vue' && preg_match('/^<template>.*^<\/template>/ms', $file->getContents(), $m)
+                && preg_match('/\bnew (?!Date\b|Map\b|Set\b|Intl\b)[A-Z]\w*\(|(?<![\w.$-])(window|localStorage|sessionStorage|navigator)\./', $m[0], $hit)) {
+                $bad[] = "{$file->getRelativePathname()}: {$hit[0]}";
+            }
+        }
+        $this->assertSame([], $bad);
+    }
 }
