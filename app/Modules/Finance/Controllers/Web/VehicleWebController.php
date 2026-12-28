@@ -6,6 +6,8 @@ use App\Modules\Core\Controllers\Controller;
 use App\Modules\Core\Models\Branch;
 use App\Modules\Core\Services\AuditLogger;
 use App\Modules\Finance\Models\FuelLoad;
+use App\Modules\Finance\Models\PettyCashExpense;
+use App\Modules\Finance\Models\StockMovement;
 use App\Modules\Finance\Models\Vehicle;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -68,8 +70,9 @@ class VehicleWebController extends Controller
     public function destroy(int $id): RedirectResponse
     {
         $vehicle = Vehicle::findOrFail($id);
-        // Con historial (combustible o requerimientos) se desactiva: la traza no se pierde
-        abort_if(FuelLoad::where('vehicle_id', $vehicle->id)->exists(), 422, 'El vehículo tiene cargas de combustible: desactívalo en lugar de eliminarlo.');
+        // Con gastos registrados se desactiva: su historial no se pierde
+        abort_if(FuelLoad::where('vehicle_id', $vehicle->id)->exists() || StockMovement::where('vehicle_id', $vehicle->id)->exists() || PettyCashExpense::where('vehicle_id', $vehicle->id)->exists(),
+            422, 'El vehículo tiene gastos registrados (combustible, almacén o caja chica): desactívalo en lugar de eliminarlo.');
         $vehicle->delete();
         $this->audit->log('vehicle.deleted', $vehicle, ['plate' => $vehicle->plate]);
 

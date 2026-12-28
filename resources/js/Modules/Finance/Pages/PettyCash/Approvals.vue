@@ -118,7 +118,7 @@ async function remove(a) {
                         <thead><tr><th>Recibo</th><th>Fecha</th><th>Glosa</th><th>Comprobante</th><th>Tipo de gasto</th><th>Medio</th><th>Responsable</th><th>Empresa facturada</th><th class="text-end">Monto</th></tr></thead>
                         <tbody>
                             <tr v-for="r in open.rows" :key="r.id">
-                                <td class="text-nowrap">{{ String(r.receipt_number).padStart(5, '0') }}</td><td class="text-nowrap">{{ r.date }}</td><td>{{ r.description }}<div class="cell-sub">{{ r.beneficiary }}</div></td>
+                                <td class="text-nowrap">{{ String(r.receipt_number).padStart(5, '0') }}</td><td class="text-nowrap">{{ r.date }}</td><td>{{ r.description }}<div class="cell-sub">{{ [r.plate, r.beneficiary].filter(Boolean).join(' · ') }}</div></td>
                                 <td>{{ r.document }}</td><td>{{ r.expense_type }}<div class="cell-sub">{{ r.category }}</div></td><td>{{ r.payment_method }}</td><td>{{ r.responsible || '—' }}</td><td>{{ r.billed_company || '—' }}</td>
                                 <td class="text-end text-nowrap">{{ money(r.amount) }}</td>
                             </tr>

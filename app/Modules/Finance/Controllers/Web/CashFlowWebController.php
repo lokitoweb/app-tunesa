@@ -58,16 +58,16 @@ class CashFlowWebController extends Controller
             ->selectRaw("{$conceptColumn} as concept, substr(payment_installments.due_date, 1, 7) as month, sum(payment_installments.amount - payment_installments.paid_amount) as total")
             ->groupBy('concept', 'month')->toBase()->get(), 'Proveedores');
 
-        $fixed = fn () => FixedCost::where('is_active', true)->where('currency', $currency);
+        // La cuota enviada a Tesorería ya cuenta arriba con su pago PG: aquí solo las que se pagan desde Costos fijos
+        $fixed = fn () => FixedCost::where('is_active', true)->where('currency', $currency)->whereDoesntHave('payment');
         $collect($actual, $fixed()->whereBetween('paid_at', [$start, $end])
             ->selectRaw('classification as concept, substr(paid_at, 1, 7) as month, sum(amount) as total')->groupBy('concept', 'month')->toBase()->get(), 'Costos fijos');
         $collect($projected, $fixed()->whereNull('paid_at')->whereBetween('date', [$start, $end])
             ->selectRaw('classification as concept, substr(date, 1, 7) as month, sum(amount) as total')->groupBy('concept', 'month')->toBase()->get(), 'Costos fijos');
 
-        if ($currency === 'PEN') { // caja chica siempre en soles
-            $collect($actual, PettyCashExpense::counted()->whereBetween('date', [$start, $end])
-                ->selectRaw('cash_box as concept, substr(date, 1, 7) as month, sum(amount) as total')->groupBy('concept', 'month')->toBase()->get(), 'Caja chica');
-        }
+        // Solo egresos: los ingresos son la reposición de la caja, no un gasto
+        $collect($actual, PettyCashExpense::counted()->where('movement', 'EGRESO')->where('currency', $currency)->whereBetween('date', [$start, $end])
+            ->selectRaw('cash_box as concept, substr(date, 1, 7) as month, sum(amount) as total')->groupBy('concept', 'month')->toBase()->get(), 'Caja chica');
 
         $overdue = (float) $byRequisition(PaymentInstallment::query())->where('payment_installments.status', 'pending')
             ->where('payment_installments.due_date', '<', $today)->sum(\Illuminate\Support\Facades\DB::raw('payment_installments.amount - payment_installments.paid_amount'))

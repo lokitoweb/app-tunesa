@@ -171,9 +171,7 @@ class BranchWebController extends Controller
         $tenantId = current_tenant_id_or_null();
         $branch = Branch::forTenant($tenantId)->findOrFail($id);
 
-        $active = $branch->employees()->where('users.status', 'active')->count();
-        if ($active > 0) {
-            $msg = "No se puede eliminar {$branch->name}: tiene {$active} colaborador(es) activo(s) asignado(s). Reasígnalos a otra sucursal primero.";
+        if ($msg = $branch->deletionBlock()) {
             if ($request->header('X-Inertia') || $request->wantsJson()) {
                 return back()->with('error', $msg);
             }

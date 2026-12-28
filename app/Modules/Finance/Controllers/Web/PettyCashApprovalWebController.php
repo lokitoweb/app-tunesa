@@ -57,10 +57,10 @@ class PettyCashApprovalWebController extends Controller
         $batch = PettyCashBatch::with(['department', 'branch', 'creator', 'reviewer'])->withCount('expenses')->withSum('expenses', 'amount')->findOrFail($id);
 
         return response()->json($this->present($batch, $user) + [
-            'rows' => $batch->expenses()->with(['responsible:id,first_name,last_name', 'billedTenant:id,company_name'])->orderBy('receipt_number')->get()
+            'rows' => $batch->expenses()->with(['vehicle:id,plate', 'responsible:id,first_name,last_name', 'billedTenant:id,company_name'])->orderBy('receipt_number')->get()
                 ->map(fn (PettyCashExpense $e) => $e->only(['id', 'receipt_number', 'description', 'category', 'expense_type', 'payment_method', 'beneficiary']) + [
                     'date' => $e->date->format('d/m/Y'), 'amount' => (float) $e->amount, 'document' => trim("{$e->document_type} {$e->document_number}"),
-                    'responsible' => $e->responsible?->full_name ?? $e->responsible_name, 'billed_company' => $e->billedTenant?->company_name,
+                    'responsible' => $e->responsible?->full_name ?? $e->responsible_name, 'billed_company' => $e->billedTenant?->company_name, 'plate' => $e->vehicle?->plate,
                 ]),
         ]);
     }

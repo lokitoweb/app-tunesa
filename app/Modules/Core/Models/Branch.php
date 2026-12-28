@@ -228,4 +228,18 @@ class Branch extends Model
             ->whereIn($id, $pivot()->where('user_id', $supervisor->id))
             ->when($supervisor->hasPermission('attendance.view_team'), fn ($q) => $q->orWhereNotIn($id, $pivot())));
     }
+
+    /** Por qué no se puede eliminar la sede todavía, o null (panel y API) */
+    public function deletionBlock(): ?string
+    {
+        $active = $this->employees()->where('users.status', 'active')->count();
+        $assets = \App\Modules\Finance\Models\FixedAsset::where('branch_id', $this->id)->where('status', '!=', 'retired')->count()
+            + \App\Modules\Finance\Models\AssetTransfer::where('to_branch_id', $this->id)->where('status', 'pending')->count();
+
+        return match (true) {
+            $active > 0 => "No se puede eliminar {$this->name}: tiene {$active} colaborador(es) activo(s) asignado(s). Reasígnalos a otra sucursal primero.",
+            $assets > 0 => "No se puede eliminar {$this->name}: tiene {$assets} activo(s) fijo(s) en la sede o en camino. Trasládalos a otra sucursal primero.",
+            default     => null,
+        };
+    }
 }

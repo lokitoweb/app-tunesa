@@ -172,10 +172,10 @@ class ReportWebController extends Controller
 
     private function fixedCosts(Carbon $from, Carbon $to): array
     {
-        return [['Fecha', 'Clasificación', 'A quién se paga', 'Detalle', 'Cuota', 'Moneda', 'Monto', 'Estado', 'Pagado el', 'N.º operación'],
-            FixedCost::whereBetween('date', [$from->toDateString(), $to->toDateTimeString()])->orderBy('classification')->orderBy('date')->get()->map(fn ($c) => [
+        return [['Fecha', 'Clasificación', 'A quién se paga', 'Detalle', 'Cuota', 'Moneda', 'Monto', 'Estado', 'Pagado el', 'N.º operación', 'Agencia'],
+            FixedCost::with('branch:id,name')->whereBetween('date', [$from->toDateString(), $to->toDateTimeString()])->orderBy('classification')->orderBy('date')->get()->map(fn ($c) => [
                 $c->date->format('d/m/Y'), $c->classification, $c->supplier_name, $c->detail, $c->installment, $c->currency, (float) $c->amount,
-                ! $c->is_active ? 'Anulada' : ($c->paid_at ? 'Pagada' : 'Pendiente'), $c->paid_at?->format('d/m/Y'), $c->operation_number,
+                ! $c->is_active ? 'Anulada' : ($c->paid_at ? 'Pagada' : 'Pendiente'), $c->paid_at?->format('d/m/Y'), $c->operation_number, $c->branch?->name,
             ])];
     }
 
@@ -192,21 +192,22 @@ class ReportWebController extends Controller
 
     private function pettyCashDetail(Carbon $from, Carbon $to): array
     {
-        return [['Recibo', 'Fecha', 'Caja', 'Concepto', 'Categoría', 'Beneficiario', 'RUC', 'Comprobante', 'N.º comprobante', 'Monto S/',
-            'Agencia', 'Tipo de gasto', 'Medio de pago', 'Responsable', 'Empresa facturada'],
-            PettyCashExpense::with(['branch:id,name', 'responsible:id,first_name,last_name', 'billedTenant:id,company_name'])->counted()->whereBetween('date', [$from->toDateString(), $to->toDateTimeString()])->orderBy('date')->orderBy('receipt_number')->limit(10000)->get()
+        return [['Recibo', 'Fecha', 'Caja', 'Concepto', 'Categoría', 'Beneficiario', 'RUC', 'Comprobante', 'N.º comprobante', 'Monto',
+            'Agencia', 'Tipo de gasto', 'Medio de pago', 'Responsable', 'Empresa facturada', 'Movimiento', 'Moneda', 'Placa'],
+            PettyCashExpense::with(['vehicle:id,plate', 'branch:id,name', 'responsible:id,first_name,last_name', 'billedTenant:id,company_name'])->counted()->whereBetween('date', [$from->toDateString(), $to->toDateTimeString()])->orderBy('date')->orderBy('receipt_number')->limit(10000)->get()
                 ->map(fn ($e) => [$e->receipt_number, $e->date->format('d/m/Y'), $e->cash_box, $e->description, $e->category, $e->beneficiary, $e->ruc,
                     $e->document_type, $e->document_number, (float) $e->amount,
-                    $e->branch?->name, $e->expense_type, $e->payment_method, $e->responsible?->full_name ?? $e->responsible_name, $e->billedTenant?->company_name])];
+                    $e->branch?->name, $e->expense_type, $e->payment_method, $e->responsible?->full_name ?? $e->responsible_name, $e->billedTenant?->company_name,
+                    $e->movement, $e->currency, $e->vehicle?->plate])];
     }
 
     private function pettyCash(Carbon $from, Carbon $to): array
     {
-        return [['Caja', 'Categoría', 'Mes', 'N.º de gastos', 'Total S/'],
+        return [['Caja', 'Categoría', 'Mes', 'Movimiento', 'Moneda', 'N.º de movimientos', 'Total'],
             PettyCashExpense::counted()->whereBetween('date', [$from->toDateString(), $to->toDateTimeString()])->toBase()
-                ->selectRaw('cash_box, category, substr(date, 1, 7) as month, count(*) as n, sum(amount) as total')
-                ->groupBy('cash_box', 'category', 'month')->orderBy('cash_box')->orderBy('month')->get()
-                ->map(fn ($r) => [$r->cash_box, $r->category ?: 'Sin categoría', $r->month, (int) $r->n, round((float) $r->total, 2)])];
+                ->selectRaw('cash_box, category, movement, currency, substr(date, 1, 7) as month, count(*) as n, sum(amount) as total')
+                ->groupBy('cash_box', 'category', 'movement', 'currency', 'month')->orderBy('cash_box')->orderBy('month')->get()
+                ->map(fn ($r) => [$r->cash_box, $r->category ?: 'Sin categoría', $r->month, $r->movement, $r->currency, (int) $r->n, round((float) $r->total, 2)])];
     }
 
     private function summary(Carbon $from, Carbon $to): array

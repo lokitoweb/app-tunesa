@@ -116,6 +116,9 @@ class BranchController extends Controller
     public function destroy(int $id): JsonResponse
     {
         $branch = Branch::where('tenant_id', current_tenant_id())->findOrFail($id);
+        if ($block = $branch->deletionBlock()) {
+            return response()->json(['success' => false, 'message' => $block], 422);
+        }
         $branch->delete();
         app(\App\Modules\Core\Services\AuditLogger::class)->log('branch.deleted', $branch, ['name' => $branch->name]);
 

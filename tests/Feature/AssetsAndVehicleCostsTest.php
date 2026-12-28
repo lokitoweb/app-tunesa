@@ -8,6 +8,7 @@ use App\Modules\Finance\Models\AssetTransfer;
 use App\Modules\Finance\Models\FixedAsset;
 use App\Modules\Finance\Models\FixedCost;
 use App\Modules\Finance\Models\FuelLoad;
+use App\Modules\Finance\Models\PaymentInstallment;
 use App\Modules\Finance\Models\PettyCashExpense;
 use App\Modules\Finance\Models\Product;
 use App\Modules\Finance\Models\Requisition;
@@ -163,6 +164,44 @@ class AssetsAndVehicleCostsTest extends TestCase
         $excel = $this->sheet($this->get('/finance-reports/cost_center?from=2026-10-01&to=2026-10-31&plate=TG-545')->assertDownload());
         $this->assertEquals(['TOTAL TG-545', 890], [end($excel)[0], end($excel)[7]]);
         $this->actingAs($this->makeUser($acme, 'supervisor'))->get('/finance-reports/vehicles')->assertForbidden();
+    }
+
+    public function test_the_other_screens_follow_the_same_data(): void
+    {
+        $this->seedRoles();
+        $acme = $this->makeTenant('acme');
+        $branch = $this->makeBranch($acme);
+        $t = ['tenant_id' => $acme->id];
+        $cost = FixedCost::withoutGlobalScopes()->create($t + ['classification' => 'LEASING', 'date' => '2026-03-15', 'amount' => 800, 'currency' => 'PEN', 'batch' => 1, 'installment' => 1, 'is_active' => true, 'branch_id' => $branch->id]);
+        FixedCost::withoutGlobalScopes()->create($t + ['classification' => 'LEASING', 'date' => '2026-03-20', 'amount' => 70, 'currency' => 'PEN', 'batch' => 2, 'installment' => 1, 'is_active' => true]);
+        $pg = Requisition::withoutGlobalScopes()->create($t + ['series' => 'PG', 'number' => 1, 'requested_at' => now(), 'detail' => 'Leasing', 'stage' => 'ordered', 'currency' => 'PEN', 'classification' => 'GASTOS FIJOS', 'amount' => 800, 'fixed_cost_id' => $cost->id]);
+        PaymentInstallment::withoutGlobalScopes()->create($t + ['requisition_id' => $pg->id, 'installment' => 1, 'due_date' => '2026-03-15', 'amount' => 800, 'status' => 'pending']);
+        $bus = Vehicle::withoutGlobalScopes()->create($t + ['plate' => 'TG-545', 'type' => 'BUS']);
+        foreach ([['EGRESO', 45, 'PEN'], ['INGRESO', 500, 'PEN'], ['EGRESO', 9, 'USD']] as $n => [$movement, $amount, $currency]) {
+            PettyCashExpense::withoutGlobalScopes()->create($t + ['receipt_number' => $n + 1, 'date' => '2026-03-02', 'description' => 'x', 'document_type' => 'SIN COMPROBANTE', 'amount' => $amount,
+                'cash_box' => 'CAJA EFECTIVO', 'movement' => $movement, 'currency' => $currency, 'vehicle_id' => $bus->id]);
+        }
+
+        // Flujo de caja: la cuota enviada a Tesorería cuenta una vez y la reposición de caja no es un gasto
+        $this->actingAs($this->makeUser($acme, 'company_admin'));
+        $months = fn ($rows) => collect($rows)->mapWithKeys(fn ($r) => [$r['concept'] => $r['months']['2026-03']])->all();
+        $this->get('/cash-flow?from=2026-02')->assertInertia(fn ($p) => $p
+            ->where('projected', fn ($rows) => $months($rows) == ['Costos fijos · LEASING' => 70, 'Proveedores · GASTOS FIJOS' => 800])
+            ->where('actual', fn ($rows) => $months($rows) == ['Caja chica · CAJA EFECTIVO' => 45]));
+        $this->get('/cash-flow?from=2026-02&currency=USD')->assertInertia(fn ($p) => $p->where('actual', fn ($rows) => $months($rows) == ['Caja chica · CAJA EFECTIVO' => 9]));
+
+        // Excel: ingresos y egresos no se mezclan, y salen placa y agencia
+        $range = '?from=2026-03-01&to=2026-03-31';
+        $this->assertCount(4, $this->sheet($this->get("/finance-reports/petty_cash{$range}")));
+        $this->assertSame(['EGRESO', 'PEN', 'TG-545'], array_slice($this->sheet($this->get("/finance-reports/petty_cash_detail{$range}"))[1], -3));
+        $this->assertSame($branch->name, last($this->sheet($this->get("/finance-reports/fixed_costs{$range}"))[1]));
+
+        // Con gastos o activos no se borran la placa ni la sede
+        $this->delete("/vehicles/{$bus->id}")->assertStatus(422);
+        FixedAsset::withoutGlobalScopes()->create($t + ['code' => 'AF-1', 'name' => 'Laptop', 'status' => 'active', 'branch_id' => $branch->id]);
+        $this->delete("/branches/{$branch->id}")->assertSessionHas('error');
+        $this->assertStringContainsString('activo(s) fijo(s)', session('error'));
+        $this->assertNull($branch->fresh()->deleted_at);
     }
 
     public function test_the_plate_of_a_petty_cash_expense_is_saved_and_checked_by_company(): void
