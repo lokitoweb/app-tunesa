@@ -191,7 +191,7 @@ const filtered = () => props.filters.search || props.filters.stage || props.filt
                                     <span v-if="!r.quotation_id && !r.has_invoice && !r.vouchers.length" class="cell-sub">—</span>
                                 </div>
                             </td>
-                            <td data-label="Etapa"><span class="status-pill" :class="tone(r.stage)">{{ stages[r.stage]?.[0] }}</span></td>
+                            <td data-label="Etapa"><span class="status-pill" :class="tone(r.stage)">{{ r.payment_kind && r.stage === 'ordered' ? 'En Tesorería' : stages[r.stage]?.[0] }}</span></td>
                         </tr>
                         <tr v-if="!requisitions.data.length" class="row-empty">
                             <td colspan="9">

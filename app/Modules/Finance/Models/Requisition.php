@@ -38,8 +38,8 @@ class Requisition extends Model
     ];
 
     /**
-     * Requerimientos de pago: no se cotizan ni llevan productos. Al aprobarlos quedan por programar en Tesorería,
-     * con la autorización de siempre (informe de pruebas Esolutionsnet, HAL-01 y HAL-04).
+     * Requerimientos de pago: no se cotizan, ni llevan productos, ni necesitan aprobación. Al registrarlos quedan por
+     * programar en Tesorería, con la autorización del pago de siempre.
      */
     public const PAYMENT_KINDS = [
         'HONORARIOS' => 'Recibo por honorarios',
@@ -286,6 +286,26 @@ class Requisition extends Model
     public function isOpen(): bool
     {
         return in_array($this->stage, self::OPEN, true);
+    }
+
+    /** Pago que Tesorería aún no programa: como nadie lo aprueba, quien lo registró todavía lo corrige, adjunta o anula */
+    public function isUnscheduledPayment(): bool
+    {
+        return $this->payment_kind && $this->stage === 'ordered' && $this->paymentInstallments()
+            ->where(fn ($q) => $q->where('status', '!=', 'pending')->orWhereNotNull('scheduled_for')->orWhere('paid_amount', '>', 0))->doesntExist();
+    }
+
+    /** Costo unitario de almacén, siempre con IGV: el de la línea de la orden (con su descuento) o, sin precios, el prorrateo del total */
+    public function unitCost(RequisitionItem $item): float
+    {
+        if ($item->subtotal !== null && (float) $item->quantity > 0) {
+            $igv = $this->prices_include_igv === false ? 1 + (float) $this->igv_rate : 1;
+
+            return round((float) $item->subtotal * $igv / (float) $item->quantity, 4);
+        }
+        $all = (float) $this->items->sum('quantity');
+
+        return $all > 0 ? round((float) $this->amount / $all, 4) : 0.0;
     }
 
     public function orderNumber(): ?string

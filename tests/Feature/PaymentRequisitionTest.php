@@ -29,7 +29,7 @@ class PaymentRequisitionTest extends TestCase
             'agency' => 'AG. TRUJILLO', 'amount' => 450, 'currency' => 'PEN', 'payment_due_date' => '2026-12-30', 'payment_method' => 'TRANSFERENCIA'];
     }
 
-    public function test_a_fee_receipt_needs_no_classification_nor_product_and_goes_to_treasury_when_approved(): void
+    public function test_a_fee_receipt_needs_no_classification_nor_product_and_goes_straight_to_treasury(): void
     {
         Notification::fake();
         Storage::fake('private');
@@ -59,19 +59,18 @@ class PaymentRequisitionTest extends TestCase
         // Express de honorarios: sin clasificación, producto, vehículo ni kilometraje
         $send(['supplier_id' => $payee->id, 'is_express' => true, 'invoice_number' => 'E001-15', 'invoice_date' => '2026-12-20'])->assertSessionHasNoErrors();
         $r = Requisition::withoutGlobalScopes()->sole();
-        $this->assertSame(['HONORARIOS', null, null, $payee->id, null], [$r->payment_kind, $r->classification, $r->km, $r->supplier_id, $r->orderNumber()]);
+        $this->assertSame(['HONORARIOS', null, null, $payee->id, $r->code()], [$r->payment_kind, $r->classification, $r->km, $r->supplier_id, $r->orderNumber()]);
         $this->actingAs($requester)->get("/requisitions/{$r->id}/edit")->assertInertia(fn ($p) => $p->where('requisition.payment_kind', 'HONORARIOS')->where('requisition.payment_due_date', '2026-12-30'));
         $this->post("/requisitions/{$r->id}/attachment", ['file' => UploadedFile::fake()->createWithContent('recibo.pdf', "%PDF-1.4\n%%EOF")])->assertSessionHasNoErrors();
 
-        // Nadie aprueba lo suyo; aprobado por su jefatura, queda por programar en Tesorería con su PDF
-        $this->post("/requisitions/{$r->id}/review", ['decision' => 'approved'])->assertForbidden();
-        $this->actingAs($boss)->post("/requisitions/{$r->id}/review", ['decision' => 'approved'])->assertSessionHasNoErrors();
-        $this->post("/requisitions/{$r->id}/review", ['decision' => 'approved'])->assertStatus(422);
+        // Sin aprobación: ya está por programar en Tesorería, con el PDF que se adjuntó después; a nadie se le pide aprobarlo
+        $this->actingAs($boss)->post("/requisitions/{$r->id}/review", ['decision' => 'approved'])->assertStatus(422);
+        Notification::assertNotSentTo([$boss, $manager], \App\Modules\Finance\Notifications\RequisitionPending::class);
         $r->refresh();
         $this->assertSame(['ordered', $r->code(), true], [$r->stage, $r->orderNumber(), Storage::disk('private')->exists((string) $r->invoice_path)]);
         $installment = PaymentInstallment::withoutGlobalScopes()->sole();
         $this->assertSame(['450.00', '2026-12-30', 'pending', null], [$installment->amount, $installment->due_date->toDateString(), $installment->status, $installment->scheduled_for]);
-        Notification::assertSentTo($requester, \App\Modules\Finance\Notifications\RequisitionReviewed::class, fn ($n) => $n->requisition->stage === 'ordered' && $n->title() === 'Requerimiento aceptado');
+        Notification::assertSentTo($requester, \App\Modules\Finance\Notifications\RequisitionReviewed::class, fn ($n) => $n->requisition->stage === 'ordered' && $n->title() === 'Pago enviado a Tesorería');
         $this->actingAs($this->makeUser($acme, 'accountant'))->get('/treasury')->assertOk()->assertSee($r->code());
         $this->actingAs($requester)->get("/requisitions/{$r->id}")->assertInertia(fn ($p) => $p->where('requisition.payment_kind', 'Recibo por honorarios'));
         $this->get("/requisitions/{$r->id}/order.pdf")->assertOk();
@@ -93,17 +92,33 @@ class PaymentRequisitionTest extends TestCase
         $this->post('/requisitions', $data + ['exchange_rate' => 3.75])->assertSessionHasNoErrors();
         $r = Requisition::withoutGlobalScopes()->sole();
 
-        // De pago a compra y de vuelta: no arrastra a quién pagar
+        $this->assertSame(['ordered', '3200.00'], [$r->stage, PaymentInstallment::withoutGlobalScopes()->sole()->amount]);
+
+        // Se corrige mientras Tesorería no lo programe: una sola cuota, con lo nuevo
+        $this->put("/requisitions/{$r->id}", ['amount' => 3300, 'payment_due_date' => '2026-12-31', 'exchange_rate' => 3.75] + $data)->assertSessionHasNoErrors();
+        $installment = PaymentInstallment::withoutGlobalScopes()->sole();
+        $this->assertSame(['3300.00', '2026-12-31', '3300.00'], [$installment->amount, $installment->due_date->toDateString(), $r->fresh()->amount_payable]);
+
+        // De pago a compra (esa sí se aprueba) y de vuelta: no arrastra a quién pagar ni deja la cuota
         $this->put("/requisitions/{$r->id}", ['payment_kind' => null, 'classification' => 'SUMINISTROS'] + $data)->assertSessionHasNoErrors();
-        $this->assertSame([null, null, null, null], [$r->fresh()->payment_kind, $r->fresh()->supplier_id, $r->fresh()->payment_due_date, $r->fresh()->amount]);
+        $this->assertSame([null, null, null, null, 'requested'], [$r->fresh()->payment_kind, $r->fresh()->supplier_id, $r->fresh()->payment_due_date, $r->fresh()->amount, $r->fresh()->stage]);
+        $this->assertSame(0, PaymentInstallment::withoutGlobalScopes()->count());
+        Notification::assertSentTo($manager, \App\Modules\Finance\Notifications\RequisitionPending::class);
         $this->put("/requisitions/{$r->id}", $data + ['exchange_rate' => 3.75])->assertSessionHasNoErrors();
 
         $this->get('/requisitions?kind=payment')->assertInertia(fn ($p) => $p->has('requisitions.data', 1)->where('requisitions.data.0.payment_kind', 'Seguros'));
         $this->get('/requisitions?kind=normal')->assertInertia(fn ($p) => $p->has('requisitions.data', 0));
-        // Sin aprobar no hay nada que pagar
-        $this->assertSame(0, PaymentInstallment::withoutGlobalScopes()->count());
-        $this->actingAs($manager)->post("/requisitions/{$r->id}/review", ['decision' => 'approved'])->assertSessionHasNoErrors();
-        $this->assertSame(['3200.00', 0], [PaymentInstallment::withoutGlobalScopes()->sole()->amount, $r->quotations()->count()]);
+        // Programado por Tesorería ya no lo toca quien lo registró; sin programar, se anula y no queda por pagar
+        $installment = PaymentInstallment::withoutGlobalScopes()->sole();
+        $installment->update(['scheduled_for' => '2026-12-30']);
+        $this->get("/requisitions/{$r->id}")->assertInertia(fn ($p) => $p->where('can.edit', false)->where('requisition.is_open', false));
+        $this->put("/requisitions/{$r->id}", $data + ['exchange_rate' => 3.75])->assertStatus(422);
+        $this->post("/requisitions/{$r->id}/cancel")->assertStatus(422);
+        $this->assertSame(['3200.00', 0], [$installment->fresh()->amount, $r->quotations()->count()]);
+        $installment->update(['scheduled_for' => null]);
+        $this->get("/requisitions/{$r->id}")->assertInertia(fn ($p) => $p->where('can.edit', true)->where('requisition.is_open', true));
+        $this->post("/requisitions/{$r->id}/cancel")->assertSessionHasNoErrors();
+        $this->assertSame(['cancelled', 0], [$r->fresh()->stage, PaymentInstallment::withoutGlobalScopes()->count()]);
     }
 
     public function test_hr_approves_the_account_from_the_payments_grid_and_it_is_not_asked_again(): void

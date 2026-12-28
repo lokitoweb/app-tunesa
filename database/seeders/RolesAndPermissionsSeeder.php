@@ -185,7 +185,8 @@ class RolesAndPermissionsSeeder extends Seeder
                 'attendance.mark', 'attendance.web_punch', 'attendance.mark_without_selfie', 'attendance.view_own', 'shifts.view_own',
                 'dashboard.view', 'reports.view', 'reports.export',
                 'payslips.manage', 'payroll.export',
-                ...self::FINANCE, 'company.document_code', 'fleet.manage', 'inventory.manage', 'assets.manage', 'fuel.manage', 'payroll.payments', 'payroll.cut',
+                ...self::FINANCE, 'company.document_code', 'fleet.manage', 'inventory.manage', 'assets.manage', 'fuel.manage',
+                'payroll.payments', // prepara la planilla; el corte y la reapertura son de RR. HH.
                 'leave.request', 'payslips.view_own', 'profile.manage_own', 'training.view_own',
                 'benefits.view_own', 'birthdays.view', 'company_docs.view_own', 'announcements.view_own',
             ],

@@ -9,6 +9,7 @@ use App\Modules\Core\Models\User;
 use App\Modules\Core\Rules\SafeUpload;
 use App\Modules\Core\Support\PrivateFile;
 use App\Modules\Finance\Models\Vehicle;
+use App\Modules\Finance\Notifications\RequisitionPending;
 use App\Modules\Finance\Notifications\RequisitionReviewed;
 use App\Modules\Finance\Notifications\SupplierDocument;
 use App\Modules\Finance\Services\FinanceDocumentPdf;
@@ -162,9 +163,14 @@ class RequisitionWebController extends Controller
     {
         abort_unless(current_tenant_id_or_null(), 422, 'Elige una empresa para registrar el requerimiento.');
         $data = $this->validated($request);
-        $requisition = $intake->register($this->header($data), $request->user(), fn (Requisition $r) => $this->syncItems($r, $data['items'] ?? []));
+        $requisition = $intake->register($this->header($data), $request->user(), function (Requisition $r) use ($data, $request) {
+            $this->syncItems($r, $data['items'] ?? []);
+            if ($r->payment_kind) {
+                $this->sendToTreasury($r, $request->user());
+            }
+        });
 
-        return redirect()->route('requisitions.show', $requisition->id)->with('success', "Requerimiento {$requisition->code()} registrado.");
+        return redirect()->route('requisitions.show', $requisition->id)->with('success', "Requerimiento {$requisition->code()} registrado" . ($requisition->payment_kind ? ': ya está en Tesorería, por programar.' : '.'));
     }
 
     public function show(Request $request, int $id): Response
@@ -190,7 +196,7 @@ class RequisitionWebController extends Controller
                 'requested_at' => $r->requested_at?->format('d/m/Y'),
                 'reviewed_at'  => $r->reviewed_at?->timezone(tenant_timezone())->format('d/m/Y H:i'),
                 'ordered_at'   => $r->ordered_at?->timezone(tenant_timezone())->format('d/m/Y H:i'),
-                'is_open'      => $r->isOpen(),
+                'is_open'      => $r->isOpen() || $r->isUnscheduledPayment(),
                 'has_attachment' => filled($r->attachments['request'] ?? null),
                 // Req Aprobado por (sisgere ComboBox7: el aprobador de cada empresa): los designados para validar o, sin ellos, los apoderados cuyo rol aprueba
                 'approvers'    => Signatory::where('is_active', true)->where('tenant_id', $r->tenant_id)->with('user')->get()
@@ -248,7 +254,7 @@ class RequisitionWebController extends Controller
                 ->orderBy('name')->limit(1000)->get(['id', 'name', 'ruc', 'category']),
             'options'     => self::options(),
             'can'         => [
-                'edit'     => $r->stage === 'requested' && ($r->user_id === $user->id || $user->hasPermission('requisitions.view_all')),
+                'edit'     => ($r->stage === 'requested' || $r->isUnscheduledPayment()) && ($r->user_id === $user->id || $user->hasPermission('requisitions.view_all')),
                 'approve'  => $this->canReview($r, $user),
                 'purchase' => $user->hasPermission('purchasing.manage'),
                 'items'    => $user->hasPermission('purchasing.manage') && $this->itemsEditable($r),
@@ -273,14 +279,25 @@ class RequisitionWebController extends Controller
         $r = $this->editable($request, $id);
         $data = $this->validated($request, $r);
 
-        DB::transaction(function () use ($r, $data) {
+        $withdrawn = $r->stage === 'ordered';
+
+        DB::transaction(function () use ($r, $data, $request, $withdrawn) {
+            if ($withdrawn) {
+                $this->withdraw($r);
+            }
             // De pago a compra: ya no lleva a quién ni cuándo pagar
             $clear = $r->payment_kind && empty($data['payment_kind'])
-                ? array_fill_keys(['supplier_id', 'payment_due_date', 'payment_method', 'invoice_number', 'invoice_date', 'exchange_rate'], null) : [];
+                ? array_fill_keys(['supplier_id', 'payment_due_date', 'payment_method', 'invoice_number', 'invoice_date', 'invoice_path', 'exchange_rate'], null) : [];
             $r->update($this->header($data) + $clear);
             $this->syncItems($r, $data['items'] ?? []);
+            if ($r->payment_kind) {
+                $this->sendToTreasury($r, $request->user());
+            }
         });
         $this->audit->log('requisition.updated', $r, ['code' => $r->code()]);
+        if ($withdrawn && ! $r->payment_kind) { // volvió a ser una compra: ahora sí la aprueban
+            RequisitionIntake::notifyEach($r->reviewersToNotify(), new RequisitionPending($r));
+        }
 
         return redirect()->route('requisitions.show', $r->id)->with('success', 'Requerimiento actualizado.');
     }
@@ -320,31 +337,55 @@ class RequisitionWebController extends Controller
         });
     }
 
-    /** Requerimiento de pago aprobado: sin cotización ni orden, una cuota por programar y autorizar como cualquier otra */
+    /** Requerimiento de pago: sin aprobación, cotización ni orden; una cuota por programar y autorizar como cualquier otra */
     private function sendToTreasury(Requisition $r, User $by): void
     {
-        // El comprobante en PDF que adjuntó quien lo pidió es el sustento del pago: Tesorería no lo vuelve a pedir
-        $voucher = $r->attachments['request'] ?? null;
-        $invoice = "finance/{$r->tenant_id}/invoices/requisition-{$r->id}.pdf";
-        $copied = $voucher && str_ends_with(strtolower($voucher), '.pdf') && Storage::disk(self::DISK)->copy($voucher, $invoice);
         $r->update([
             'stage' => 'ordered', 'ordered_at' => now(), 'amount_payable' => $r->amount, 'installments' => 1,
             'payment_terms' => 'CREDITO', 'payment_origin' => 'TRANSFERENCIA',
-        ] + ($copied ? ['invoice_path' => $invoice] : []));
+        ] + $this->receiptAsInvoice($r));
         $r->paymentInstallments()->create([
             'tenant_id' => $r->tenant_id, 'installment' => 1, 'due_date' => $r->payment_due_date, 'amount' => $r->amount, 'status' => 'pending',
             'payment_method' => $r->payment_method, 'registered_by' => $by->full_name,
         ]);
     }
 
+    /** El comprobante en PDF que adjuntó quien lo pidió es el sustento del pago; la factura que registró Tesorería no se toca */
+    private function receiptAsInvoice(Requisition $r): array
+    {
+        $invoice = "finance/{$r->tenant_id}/invoices/requisition-{$r->id}.pdf";
+        if ($r->invoice_path && $r->invoice_path !== $invoice) {
+            return [];
+        }
+        $receipt = $r->attachments['request'] ?? null;
+        $copied = $receipt && str_ends_with(strtolower($receipt), '.pdf') && Storage::disk(self::DISK)->copy($receipt, $invoice);
+
+        return ['invoice_path' => $copied ? $invoice : null];
+    }
+
+    /** Retira de Tesorería un pago sin programar, para corregirlo o anularlo (dentro de una transacción) */
+    private function withdraw(Requisition $r): void
+    {
+        // Bloqueado: si Tesorería lo programa a la vez, ya no se toca
+        $r->paymentInstallments()->lockForUpdate()->get();
+        abort_unless($r->isUnscheduledPayment(), 422, 'Tesorería ya programó este pago: pídeles que lo corrijan.');
+        $r->paymentInstallments()->delete();
+        $r->update(['stage' => 'requested', 'ordered_at' => null, 'amount_payable' => null]);
+    }
+
     public function cancel(Request $request, int $id): RedirectResponse
     {
         $r = $this->visible($request)->findOrFail($id);
         $user = $request->user();
-        abort_unless($r->isOpen(), 422, 'Solo se anulan requerimientos sin orden emitida.');
+        abort_unless($r->isOpen() || $r->isUnscheduledPayment(), 422, 'Solo se anulan requerimientos sin orden emitida ni pago programado.');
         abort_unless($r->user_id === $user->id || $user->hasPermission('requisitions.approve') || $user->hasPermission('purchasing.manage'), 403);
 
-        $r->update(['stage' => 'cancelled']);
+        DB::transaction(function () use ($r) {
+            if ($r->stage === 'ordered') {
+                $this->withdraw($r);
+            }
+            $r->update(['stage' => 'cancelled']);
+        });
         $this->audit->log('requisition.cancelled', $r, ['code' => $r->code()]);
 
         return back()->with('success', 'Requerimiento anulado.');
@@ -463,7 +504,7 @@ class RequisitionWebController extends Controller
         $r = $this->visible($request)->findOrFail($id);
         $user = $request->user();
         abort_unless($r->user_id === $user->id || $this->canReview($r, $user) || $user->hasPermission('purchasing.manage'), 403);
-        abort_unless($r->isOpen(), 422, 'El requerimiento ya no admite cambios.');
+        abort_unless($r->isOpen() || $r->isUnscheduledPayment(), 422, 'El requerimiento ya no admite cambios.');
         $request->validate(['file' => ['required', 'file', 'mimes:pdf,jpg,jpeg,png,webp', 'max:5120', new SafeUpload()]],
             ['file.required' => 'Elige la imagen o el PDF.', 'file.mimes' => 'El comprobante debe ser PDF o imagen (JPG, PNG).', 'file.max' => 'El archivo pesa más de 5 MB.']);
 
@@ -471,6 +512,9 @@ class RequisitionWebController extends Controller
         $r->update(['attachments' => ['request' => $request->file('file')->store("finance/{$r->tenant_id}/requests", self::DISK)] + ($r->attachments ?? [])]);
         if ($old) {
             Storage::disk(self::DISK)->delete($old);
+        }
+        if ($r->payment_kind && $r->stage === 'ordered') {
+            $r->update($this->receiptAsInvoice($r));
         }
         $this->audit->log('requisition.attached', $r, ['code' => $r->code()]);
 
@@ -971,7 +1015,7 @@ class RequisitionWebController extends Controller
     private function editable(Request $request, int $id): Requisition
     {
         $r = $this->visible($request)->findOrFail($id);
-        abort_unless($r->stage === 'requested', 422, 'Solo se edita un requerimiento que aún no se revisa.');
+        abort_unless($r->stage === 'requested' || $r->isUnscheduledPayment(), 422, 'Solo se edita un requerimiento que aún no se revisa ni se programa.');
         abort_unless($r->user_id === $request->user()->id || $request->user()->hasPermission('requisitions.view_all'), 403);
 
         return $r;

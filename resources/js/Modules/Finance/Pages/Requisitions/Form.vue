@@ -77,7 +77,7 @@ function onCollaborator() {
 function submit() {
     form.items = form.items.filter((i) => i.product.trim() !== '');
     if (form.is_express) form.currency = 'PEN';
-    form.transform((d) => ({ ...d, payment_kind: d.payment_kind || null, classification: d.classification || null, vehicle_id: d.vehicle_id || null, requester_id: d.requester_id || null, requested_by: d.requester_id || savedName ? d.requested_by : '', area: d.requester_id || savedName ? d.area : '' }));
+    form.transform((d) => ({ ...d, payment_kind: d.payment_kind || null, is_express: d.is_express && !d.payment_kind, classification: d.classification || null, vehicle_id: d.vehicle_id || null, requester_id: d.requester_id || null, requested_by: d.requester_id || savedName ? d.requested_by : '', area: d.requester_id || savedName ? d.area : '' }));
     if (editing) form.put(`/requisitions/${props.requisition.id}`);
     else form.post('/requisitions');
 }
@@ -91,7 +91,7 @@ const err = (k) => form.errors[k];
             <Link :href="editing ? `/requisitions/${requisition.id}` : '/requisitions'" class="btn btn-light" title="Volver"><i class="bi bi-arrow-left"></i></Link>
             <div>
                 <h1 class="h4 fw-bold mb-0">{{ editing ? `Editar ${requisition.code}` : 'Nuevo requerimiento' }}</h1>
-                <p class="text-body-secondary small mb-0">{{ isPayment ? 'Al aprobarse pasa a Tesorería para programar el pago: no lleva productos ni cotización.' : 'Lo revisa gerencia; luego logística detalla los productos, cotiza y emite la orden.' }}</p>
+                <p class="text-body-secondary small mb-0">{{ isPayment ? 'Al registrarlo pasa directo a Tesorería para programar el pago: no necesita aprobación, productos ni cotización.' : 'Lo revisa gerencia; luego logística detalla los productos, cotiza y emite la orden.' }}</p>
             </div>
         </div>
 
@@ -110,7 +110,7 @@ const err = (k) => form.errors[k];
             </div>
 
             <!-- Express: gasto menor, lo valida la jefatura inmediata o contabilidad y va con un solo proveedor -->
-            <div v-if="options.express_limit > 0 || form.is_express" class="card shadow-sm mb-3" :class="{ 'border-warning': form.is_express }">
+            <div v-if="!isPayment && (options.express_limit > 0 || form.is_express)" class="card shadow-sm mb-3" :class="{ 'border-warning': form.is_express }">
                 <div class="card-body row g-3 align-items-center">
                     <div class="col-md-7">
                         <div class="form-check form-switch mb-0">
@@ -119,7 +119,7 @@ const err = (k) => form.errors[k];
                         </div>
                         <small class="text-body-secondary">Sin cotización formal ni aprobación de gerencia: lo valida tu jefatura inmediata o contabilidad.</small>
                     </div>
-                    <div v-if="form.is_express && !isPayment" class="col-md-5">
+                    <div v-if="form.is_express" class="col-md-5">
                         <label class="form-label small fw-semibold" for="rq-amount">Monto estimado (S/) *</label>
                         <input id="rq-amount" v-model="form.amount" type="number" min="0.01" step="0.01" :max="options.express_limit - 0.01" class="form-control" :class="{ 'is-invalid': err('amount') }" />
                         <div class="invalid-feedback">{{ err('amount') }}</div>

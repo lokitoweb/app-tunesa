@@ -92,8 +92,7 @@ class PayrollSheetTest extends TestCase
         $ana = $this->paid($acme, '40000001');
         $rows = [['employee_id' => $ana->id, 'amount' => 100]];
 
-        // La empresa le quita el corte a Contabilidad: prepara, pero no corta
-        RolePermissionOverride::withoutGlobalScopes()->create(['tenant_id' => $acme->id, 'role' => 'accountant', 'permission_id' => Permission::where('slug', 'payroll.cut')->value('id'), 'granted' => false]);
+        // El corte es de RR. HH.: Contabilidad prepara, pero no corta (salvo que su empresa se lo active)
         $this->cutSheet($accountant->fresh(), '2026-11', $rows, url: self::SAVE)->assertSessionHasNoErrors();
         $this->cutSheet($accountant->fresh(), '2026-11', $rows)->assertForbidden();
         $this->get('/payroll-payments?period=2026-11')->assertInertia(fn ($p) => $p->where('can.cut', false));
@@ -103,5 +102,10 @@ class PayrollSheetTest extends TestCase
         $sheet = $this->sheets($hr, '2026-11', 'HABERES')->sole();
         $this->actingAs($otherHr)->post("/payroll-payments/sheets/{$sheet->id}/generate")->assertNotFound();
         $this->actingAs($accountant->fresh())->post("/payroll-payments/sheets/{$sheet->id}/generate")->assertForbidden();
+        $this->post("/payroll-payments/sheets/{$sheet->id}/reopen", ['reason' => 'Falta un bono'])->assertForbidden();
+        RolePermissionOverride::withoutGlobalScopes()->create(['tenant_id' => $acme->id, 'role' => 'accountant', 'permission_id' => Permission::where('slug', 'payroll.cut')->value('id'), 'granted' => true]);
+        $this->app['auth']->forgetGuards();
+        \App\Modules\Core\Models\User::forgetPermissionMemo();
+        $this->actingAs($accountant->fresh())->post("/payroll-payments/sheets/{$sheet->id}/reopen", ['reason' => 'Falta un bono'])->assertSessionHasNoErrors();
     }
 }

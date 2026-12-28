@@ -112,12 +112,10 @@ class InventoryWebController extends Controller
             $rows = $items->map(function ($item) use ($received) {
                 $r = $item->requisition;
                 $kardex = $received[$r->id] ?? null;
-                $orderQty = (float) $r->items->sum('quantity');
-                // Costo: el del kardex; si no, el precio de la línea de la OC (con su descuento); si la OC no lo trae, prorrateo del total
+                // Costo: el del kardex; si no, el de la orden
                 $unit = $kardex && (float) $kardex->qty > 0
                     ? round((float) $kardex->total / (float) $kardex->qty, 4)
-                    : ($item->subtotal !== null && (float) $item->quantity > 0 ? round((float) $item->subtotal / (float) $item->quantity, 4)
-                        : ($orderQty > 0 ? round((float) $r->amount / $orderQty, 4) : 0));
+                    : $r->unitCost($item);
 
                 return [
                     'requisition_id' => $r->id, 'date' => $r->ordered_at?->timezone(tenant_timezone())->format('d/m/Y'), 'sort' => $r->ordered_at?->timestamp,
@@ -250,8 +248,6 @@ class InventoryWebController extends Controller
         if (! $r?->isReceivable()) {
             return null;
         }
-        $all = (float) $r->items->sum('quantity');
-
         return [
             'id' => $r->id, 'code' => $r->code(), 'order' => $r->purchase_order_number, 'supplier' => $r->supplier?->only(['id', 'name', 'ruc']),
             'invoice' => $r->invoice_number, 'invoice_date' => $r->invoice_date?->toDateString(),
@@ -259,7 +255,7 @@ class InventoryWebController extends Controller
             'branch_id' => Branch::where('name', $r->agency)->value('id'),
             'items' => $r->items->where('kind', 'product')->filter(fn ($i) => $i->quantity - $i->received_quantity > 0.0005)->map(fn ($i) => [
                 'id' => $i->id, 'product' => $i->fullName(), 'unit' => $i->product?->unit, 'quantity' => round((float) $i->quantity - (float) $i->received_quantity, 3),
-                'unit_cost' => round($i->subtotal !== null ? $i->subtotal / max((float) $i->quantity, 0.001) : ($all > 0 ? (float) $r->amount / $all : 0), 4),
+                'unit_cost' => $r->unitCost($i),
             ])->values(),
         ];
     }

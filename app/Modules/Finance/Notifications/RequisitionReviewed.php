@@ -25,6 +25,10 @@ class RequisitionReviewed extends AppNotification
 
     public function title(): string
     {
+        if ($this->requisition->stage === 'ordered' && ! $this->requisition->reviewed_by_id) {
+            return 'Pago enviado a Tesorería'; // honorarios, seguros…: sin aprobación
+        }
+
         return match ($this->requisition->stage) {
             'requested' => 'Requerimiento ingresado',
             'approved', 'ordered' => 'Requerimiento aceptado',

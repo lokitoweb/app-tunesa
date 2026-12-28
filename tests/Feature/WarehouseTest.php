@@ -143,6 +143,10 @@ class WarehouseTest extends TestCase
         $this->get("/requisitions/{$r->id}")->assertInertia(fn ($p) => $p->where('can.receive', true));
         $this->get("/inventory?receive={$r->id}")->assertInertia(fn ($p) => $p->has('pending', 1)->where('receiving.items.0.product', 'LLANTA ARO 15 GOODYEAR')
             ->where('receiving.items.0.unit_cost', 300)->where('receiving.branch_id', $this->branch->id));
+        // Cotizada sin IGV: el almacén igual la recibe con su IGV
+        $r->fresh()->update(['prices_include_igv' => false, 'igv_rate' => 0.18]);
+        $this->get("/inventory?receive={$r->id}")->assertInertia(fn ($p) => $p->where('receiving.items.0.unit_cost', 354));
+        $r->fresh()->update(['prices_include_igv' => true]);
         $line = fn (float $q) => [['id' => $item->id, 'quantity' => $q, 'unit_cost' => 300, 'sku' => 'GY-15', 'brand' => 'Goodyear', 'model' => 'Aro 15']];
         $receive = fn (float $q, array $d = []) => $this->post('/inventory/entries', $this->entry($d + ['requisition_id' => $r->id, 'items' => $line($q)]));
         $receive(3)->assertSessionHasNoErrors();

@@ -200,7 +200,7 @@ function submit() {
                             <div class="invalid-feedback">{{ err(i, 'quantity') }}</div>
                         </div>
                         <div class="col-5 col-md-2">
-                            <label class="form-label small mb-1" :for="`e-c-${i}`">Costo unit. ({{ symbol }}) *</label>
+                            <label class="form-label small mb-1" :for="`e-c-${i}`">Costo con IGV ({{ symbol }}) *</label>
                             <input :id="`e-c-${i}`" v-model="line.unit_cost" type="number" min="0" step="0.0001" class="form-control form-control-sm text-end" :class="{ 'is-invalid': err(i, 'unit_cost') }" />
                             <div class="invalid-feedback">{{ err(i, 'unit_cost') }}</div>
                         </div>

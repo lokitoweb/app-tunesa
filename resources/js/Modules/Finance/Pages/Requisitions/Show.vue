@@ -20,13 +20,13 @@ const props = defineProps({
 
 const { ask } = useConfirm();
 const r = computed(() => props.requisition);
-const stage = computed(() => props.stages[r.value.stage] || ['—', 'secondary']);
+const stage = computed(() => (r.value.payment_kind && r.value.stage === 'ordered' ? ['En Tesorería', 'success'] : props.stages[r.value.stage] || ['—', 'secondary']));
 const today = new Date().toLocaleDateString('en-CA') // fecha local (toISOString es UTC: después de las 19:00 en Lima daría mañana);
 
 
-// Pasos del flujo para la línea de tiempo; el de pago no se cotiza: aprobado, ya está en Tesorería
+// Pasos del flujo para la línea de tiempo; el de pago no se aprueba ni se cotiza: va directo a Tesorería
 const steps = computed(() => (r.value.payment_kind
-    ? [['requested', 'Solicitado'], ['ordered', 'Aprobado, en Tesorería'], ['paid', 'Pagado']]
+    ? [['requested', 'Solicitado'], ['ordered', 'En Tesorería'], ['paid', 'Pagado']]
     : [['requested', 'Solicitado'], ['approved', 'Aprobado'], ['quoting', 'Cotización'], ['ordered', 'Orden emitida'], ['paid', 'Pagado']]));
 const stepIndex = computed(() => steps.value.findIndex(([k]) => k === r.value.stage));
 
@@ -276,6 +276,7 @@ function emitOrder() {
                 <div class="col-md-4">
                     <div class="small fw-semibold mb-1">Req Aprobado por</div>
                     <div v-if="requisition.reviewed_by" class="fw-semibold">{{ requisition.reviewed_by }}</div>
+                    <div v-else-if="requisition.payment_kind && requisition.stage === 'ordered'" class="small text-body-secondary">No necesita aprobación: Tesorería lo programa y luego se autoriza el pago.</div>
                     <div v-else-if="requisition.approvers.length" class="small">{{ requisition.approvers.join(' / ') }}</div>
                     <div v-else class="small text-body-secondary">Designa quién valida en Apoderados y firmas.</div>
                 </div>

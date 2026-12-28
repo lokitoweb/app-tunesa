@@ -42,7 +42,9 @@ final class RequisitionIntake
         $this->audit->log('requisition.created', $requisition, ['code' => $requisition->code(), 'via' => $via]);
         // sisgere: "SU REQUERIMIENTO HA SIDO INGRESADO - LOGISTICA" a quien lo registra y al colaborador que lo pide
         self::notifyEach($requisition->interested(), new RequisitionReviewed($requisition));
-        self::notifyEach($requisition->reviewersToNotify(), new RequisitionPending($requisition));
+        if ($requisition->stage === 'requested') { // un pago ya está en Tesorería: no hay nada que aprobar
+            self::notifyEach($requisition->reviewersToNotify(), new RequisitionPending($requisition));
+        }
 
         return $requisition;
     }
