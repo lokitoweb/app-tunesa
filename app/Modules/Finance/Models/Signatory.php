@@ -40,10 +40,25 @@ class Signatory extends Model
         return static::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('is_active', true)->where('is_legal_representative', true)->with('user')->first();
     }
 
-    /** ¿Puede autorizar órdenes de pago? */
+    /** ¿Puede autorizar órdenes de pago en la empresa actual? El Super Admin, en cualquiera */
     public static function canAuthorize(User $user): bool
     {
-        return (bool) static::activeFor($user->id)?->can_authorize;
+        return $user->isSuperAdmin() || (bool) static::activeFor($user->id)?->can_authorize;
+    }
+
+    /**
+     * Empresas activas, con Compras y tesorería, donde esta persona autoriza pagos: donde está designada y sigue
+     * teniendo acceso; el Super Admin, todas.
+     *
+     * @return list<int>
+     */
+    public static function authorizableTenantIds(User $user): array
+    {
+        $ids = $user->isSuperAdmin() ? null : static::withoutGlobalScopes()->where('user_id', $user->id)->where('is_active', true)->where('can_authorize', true)
+            ->pluck('tenant_id')->filter(fn ($id) => $user->canActInTenant((int) $id));
+
+        return \App\Modules\Core\Models\Tenant::where('status', 'active')->when($ids, fn ($q) => $q->whereKey($ids))->get()
+            ->filter(fn ($t) => \App\Modules\ModuleRegistry::enabledFor($t, 'Finance'))->map(fn ($t) => (int) $t->id)->values()->all();
     }
 
     /** Firma como data URI para estamparla en un PDF (Dompdf no lee el disco privado) */

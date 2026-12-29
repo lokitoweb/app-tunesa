@@ -4,6 +4,7 @@ namespace App\Modules\Finance\Models;
 
 use App\Modules\Core\Models\Branch;
 use App\Modules\Core\Models\Concerns\BelongsToTenant;
+use App\Modules\Finance\Models\Concerns\Reconcilable;
 use App\Modules\Core\Models\User;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -15,7 +16,10 @@ use Illuminate\Database\Eloquent\SoftDeletes;
  */
 class PettyCashExpense extends Model
 {
-    use BelongsToTenant, SoftDeletes;
+    use BelongsToTenant, SoftDeletes, Reconcilable;
+
+    /** Conciliado con el banco, esto ya no se cambia (Reconcilable) */
+    private const RECONCILED = ['amount', 'currency', 'movement', 'payment_method', 'date'];
 
     /** Informe Esolutionsnet 3.1; RECIBO y SIN COMPROBANTE quedan por los registros de antes */
     public const DOCUMENT_TYPES = ['R.E.', 'BOLETA', 'FACTURA', 'NOTA DE PEDIDO', 'TICKET', 'RECIBO HONORARIOS', 'RECIBO', 'OTROS', 'SIN COMPROBANTE'];

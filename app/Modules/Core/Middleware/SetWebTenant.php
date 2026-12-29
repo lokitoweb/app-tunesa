@@ -101,6 +101,8 @@ class SetWebTenant
         'employees.transfer',
         // Acceso a varias empresas: lo asigna el Super Admin para todo el grupo
         'settings.company-access.update',
+        // Autorizar pagos: cada uno se autoriza dentro de su empresa (PaymentAuthorizations)
+        'payment-authorizations.store',
         // Eliminar colaborador: trabaja en la empresa de la persona (EmployeeDeletion)
         'employees.destroy',
     ];
@@ -126,7 +128,7 @@ class SetWebTenant
      * así que en la vista global también se pregunta la empresa en vez de sumar todas.
      */
     public const SINGLE_COMPANY_ROUTES = [
-        'treasury.*', 'petty-cash.*', 'petty-cash-approvals.*', 'fixed-costs.*', 'cash-flow.*', 'finance-reports.*',
+        'treasury.*', 'bank-reconciliation.*', 'petty-cash.*', 'petty-cash-approvals.*', 'fixed-costs.*', 'cash-flow.*', 'finance-reports.*',
         'payroll-payments.*', 'inventory.*', 'assets.*', 'fuel.*', 'purchases.*',
         // RR. HH. que se configura o calcula por empresa
         'expirations.*', 'labor-regimes.*', 'cts-deposits.*', 'document-templates.*',

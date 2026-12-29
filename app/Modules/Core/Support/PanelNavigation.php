@@ -68,8 +68,10 @@ class PanelNavigation
             'Compras y tesorería' => [
                 ['Finance', 'requisitions.create', 'requisitions.index', [], 'cart3', 'Requerimientos y compras', $request->routeIs('requisitions.*'),
                     fn () => $hasTenant && $user->hasPermission('requisitions.approve') ? \App\Modules\Finance\Models\Requisition::where('stage', 'requested')->count() : 0],
-                ['Finance', 'treasury.view', 'treasury.index', [], 'bank', 'Tesorería y pagos', $request->routeIs('treasury.*'),
-                    fn () => $hasTenant && \App\Modules\Finance\Models\Signatory::canAuthorize($user) ? \App\Modules\Finance\Models\PaymentInstallment::where('status', 'pending')->whereNotNull('scheduled_for')->whereNull('authorized_at')->count() : 0],
+                ['Finance', \App\Modules\Finance\Models\Signatory::authorizableTenantIds($user) !== [], 'payment-authorizations.index', [], 'patch-check', 'Autorizar pagos', $request->routeIs('payment-authorizations.*'),
+                    fn () => \App\Modules\Finance\Services\PaymentAuthorizations::pendingQuery($user)->count()],
+                ['Finance', 'treasury.view', 'treasury.index', [], 'bank', 'Tesorería y pagos', $request->routeIs('treasury.*')],
+                ['Finance', 'treasury.view', 'bank-reconciliation.index', [], 'journal-check', 'Conciliación bancaria', $request->routeIs('bank-reconciliation.*')],
                 ['Finance', 'treasury.view', 'cash-flow.index', [], 'graph-down-arrow', 'Flujo de caja', $request->routeIs('cash-flow.*')],
                 ['Finance', 'treasury.view', 'finance-reports.index', [], 'file-earmark-spreadsheet', 'Reportes de finanzas', $request->routeIs('finance-reports.*')],
                 ['Finance', 'fixed_costs.manage', 'fixed-costs.index', [], 'calendar2-range', 'Costos fijos', $request->routeIs('fixed-costs.*')],

@@ -71,6 +71,18 @@ class TenantContext
         return ! is_null($this->tenant);
     }
 
+    /** Ejecuta algo dentro de una empresa y vuelve a la que estaba */
+    public function runIn(Tenant $tenant, \Closure $callback): mixed
+    {
+        $previous = $this->tenant;
+        $this->tenant = $tenant;
+        try {
+            return $callback();
+        } finally {
+            $this->tenant = $previous;
+        }
+    }
+
     /**
      * Limpia el tenant (útil en tests).
      */

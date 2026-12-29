@@ -3,6 +3,7 @@ import { ref, computed, watch } from 'vue';
 import { useForm, router } from '@inertiajs/vue3';
 import AppLayout from '@/Modules/Core/Layouts/AppLayout.vue';
 import AppModal from '@/Modules/Core/Components/AppModal.vue';
+import PeoplePermissions from './PeoplePermissions.vue';
 import { useConfirm } from '@/Modules/Core/Composables/useConfirm';
 
 const props = defineProps({
@@ -12,7 +13,9 @@ const props = defineProps({
     effective: { type: Object, required: true },
     standard: { type: Object, required: true },
     company: { type: String, default: '' },
+    people: { type: Array, default: () => [] },
 });
+const view = ref('roles');
 
 const { ask } = useConfirm();
 const current = ref(props.roles[0]?.slug);
@@ -109,11 +112,18 @@ async function reset() {
                 </p>
             </div>
             <div class="page-actions">
-                <button v-if="bases.length" type="button" class="btn btn-primary" @click="creating = true"><i class="bi bi-plus-lg me-1"></i>Nuevo rol</button>
+                <button v-if="bases.length && view === 'roles'" type="button" class="btn btn-primary" @click="creating = true"><i class="bi bi-plus-lg me-1"></i>Nuevo rol</button>
             </div>
         </header>
 
-        <div class="row g-3">
+        <div class="seg-tabs mb-3" role="tablist" aria-label="Permisos">
+            <button type="button" role="tab" class="seg-tab" :class="{ 'is-active': view === 'roles' }" :aria-selected="view === 'roles'" @click="view = 'roles'">Por rol</button>
+            <button type="button" role="tab" class="seg-tab" :class="{ 'is-active': view === 'people' }" :aria-selected="view === 'people'" @click="view = 'people'">Por persona</button>
+        </div>
+
+        <PeoplePermissions v-if="view === 'people'" :people="people" :groups="groups" :effective="effective" />
+
+        <div v-else class="row g-3">
             <div class="col-12 col-lg-3">
                 <nav class="surface role-nav" role="tablist" aria-label="Roles">
                     <button v-for="r in roles" :key="r.slug" type="button" role="tab" :aria-selected="current === r.slug"

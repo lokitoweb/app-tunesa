@@ -1,10 +1,12 @@
 <?php
 
 use App\Modules\Finance\Controllers\Web\AssetWebController;
+use App\Modules\Finance\Controllers\Web\BankReconciliationWebController;
 use App\Modules\Finance\Controllers\Web\CashFlowWebController;
 use App\Modules\Finance\Controllers\Web\FixedCostWebController;
 use App\Modules\Finance\Controllers\Web\FuelWebController;
 use App\Modules\Finance\Controllers\Web\InventoryWebController;
+use App\Modules\Finance\Controllers\Web\PaymentAuthorizationWebController;
 use App\Modules\Finance\Controllers\Web\PayrollPaymentWebController;
 use App\Modules\Finance\Controllers\Web\SignatoryWebController;
 use App\Modules\Finance\Controllers\Web\VehicleWebController;
@@ -95,6 +97,27 @@ Route::middleware(['auth', 'web.tenant', 'can:treasury.view'])->prefix('treasury
         Route::post('/accounts', [TreasuryWebController::class, 'storeAccount'])->name('accounts.store');
         Route::put('/accounts/{id}', [TreasuryWebController::class, 'updateAccount'])->name('accounts.update')->whereNumber('id');
     });
+});
+
+// Conciliación bancaria: la ve quien ve Tesorería; concilia quien tiene el permiso
+Route::middleware(['auth', 'web.tenant', 'can:treasury.view'])->prefix('bank-reconciliation')->name('bank-reconciliation.')->group(function () {
+    Route::get('/', [BankReconciliationWebController::class, 'index'])->name('index');
+    Route::get('/export', [BankReconciliationWebController::class, 'export'])->name('export')->middleware('throttle:20,1');
+    Route::middleware('can:bank.reconcile')->group(function () {
+        Route::post('/import', [BankReconciliationWebController::class, 'import'])->name('import')->middleware('throttle:20,1,bank-import');
+        Route::post('/accounts/{account}/auto', [BankReconciliationWebController::class, 'auto'])->name('auto')->whereNumber('account');
+        Route::get('/lines/{id}/candidates', [BankReconciliationWebController::class, 'candidates'])->name('candidates')->whereNumber('id');
+        Route::post('/lines/{id}/match', [BankReconciliationWebController::class, 'match'])->name('match')->whereNumber('id');
+        Route::post('/lines/{id}/release', [BankReconciliationWebController::class, 'release'])->name('release')->whereNumber('id');
+        Route::post('/lines/explain', [BankReconciliationWebController::class, 'explain'])->name('explain');
+        Route::post('/lines/delete', [BankReconciliationWebController::class, 'destroy'])->name('destroy');
+    });
+});
+
+// Autorizar pagos de todas sus empresas (Super Admin o apoderado con «autoriza pagos»): la regla va en el controlador
+Route::middleware(['auth', 'web.tenant'])->prefix('payment-authorizations')->name('payment-authorizations.')->group(function () {
+    Route::get('/', [PaymentAuthorizationWebController::class, 'index'])->name('index');
+    Route::post('/', [PaymentAuthorizationWebController::class, 'store'])->name('store');
 });
 
 // Caja chica

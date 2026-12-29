@@ -71,12 +71,16 @@ class PettyCashBatch extends Model
 
     public function canBeReviewedBy(User $user): bool
     {
-        return $this->status === 'pending' && static::approversFor($this->department_id)->contains('id', $user->id);
+        return $this->status === 'pending' && ($user->isSuperAdmin() || static::approversFor($this->department_id)->contains('id', $user->id));
     }
 
     /** Importaciones que esperan a esta persona (aviso del menú) */
     public static function waitingFor(User $user): int
     {
+        if ($user->isSuperAdmin()) {
+            return static::where('status', 'pending')->count();
+        }
+
         return static::where('status', 'pending')->selectRaw('department_id, count(*) as n')->groupBy('department_id')->toBase()->get()
             ->sum(fn ($g) => static::approversFor($g->department_id)->contains('id', $user->id) ? (int) $g->n : 0);
     }

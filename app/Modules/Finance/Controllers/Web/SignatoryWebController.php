@@ -133,7 +133,7 @@ class SignatoryWebController extends Controller
             'can_approve'   => ['boolean', function ($attribute, $value, $fail) use ($request, $signatory) {
                 $person = $signatory?->user ?? User::withoutGlobalScopes()->find($request->input('user_id'));
                 if ($value && $person && ! $person->hasPermission('requisitions.approve')) {
-                    $fail('Su rol no puede aprobar requerimientos: actívalo en Roles y permisos.');
+                    $fail('Su rol no puede aprobar requerimientos: actívalo en Roles y permisos, para su rol o solo para esta persona.');
                 }
             }],
             'is_legal_representative' => ['boolean'],

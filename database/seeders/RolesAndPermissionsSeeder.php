@@ -121,6 +121,7 @@ class RolesAndPermissionsSeeder extends Seeder
         'purchasing.manage'       => ['Cotizaciones, órdenes de compra y de servicio', 'finance'],
         'treasury.view'           => ['Ver programación de pagos, cuotas y flujo de caja', 'finance'],
         'treasury.pay'            => ['Programar, pagar y cancelar cuotas', 'finance'],
+        'bank.reconcile'          => ['Conciliación bancaria: subir extractos y conciliar', 'finance'],
         'fixed_costs.manage'      => ['Gestionar costos fijos y caja chica', 'finance'],
         'company.document_code'   => ['Editar la abreviatura de la empresa en los correlativos (RQ/OC)', 'finance'],
         'fleet.manage'            => ['Registrar y editar los vehículos de la empresa', 'finance'],
@@ -138,7 +139,7 @@ class RolesAndPermissionsSeeder extends Seeder
     /** Permisos de compras y tesorería, para restarlos de los roles con '*' */
     public const FINANCE = [
         'suppliers.view', 'suppliers.manage', 'requisitions.create', 'requisitions.app', 'requisitions.view_all', 'requisitions.approve',
-        'purchasing.manage', 'treasury.view', 'treasury.pay', 'fixed_costs.manage', 'petty_cash.authorize',
+        'purchasing.manage', 'treasury.view', 'treasury.pay', 'bank.reconcile', 'fixed_costs.manage', 'petty_cash.authorize',
     ];
 
     /** slug del rol => [nombre, descripción, permisos ('*' = todos)] */
@@ -159,7 +160,7 @@ class RolesAndPermissionsSeeder extends Seeder
             'Gestiona colaboradores, turnos, solicitudes y nómina.',
             ['*', '-tenants.manage', '-tenants.branding', '-company.configure', '-audit.view', '-roles.manage',
                 '-suppliers.manage', '-requisitions.view_all', '-requisitions.approve', '-purchasing.manage',
-                '-treasury.view', '-treasury.pay', '-fixed_costs.manage', '-petty_cash.authorize',
+                '-treasury.view', '-treasury.pay', '-bank.reconcile', '-fixed_costs.manage', '-petty_cash.authorize',
                 '-fleet.manage', '-inventory.manage', '-assets.manage', '-assets.receive', '-fuel.manage', '-signatories.manage', '-employees.delete'],
         ],
         Role::MANAGER => [

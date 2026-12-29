@@ -3,6 +3,7 @@
 namespace App\Modules\Finance\Models;
 
 use App\Modules\Core\Models\Concerns\BelongsToTenant;
+use App\Modules\Finance\Models\Concerns\Reconcilable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
@@ -10,7 +11,10 @@ use Illuminate\Support\Carbon;
 /** Cuota mensual de un costo fijo; las cuotas de un mismo registro comparten batch (nlote) */
 class FixedCost extends Model
 {
-    use BelongsToTenant;
+    use BelongsToTenant, Reconcilable;
+
+    /** Conciliado con el banco, esto ya no se cambia (Reconcilable) */
+    private const RECONCILED = ['company_bank_account_id', 'amount', 'paid_at'];
 
     /** Clasificaciones del ERP de escritorio (Frmcostos) */
     public const CLASSIFICATIONS = ['ARRENDAMIENTO', 'LEASING', 'SEGUROS - SOAT', 'PRESTAMOS', 'ASESORIA', 'SERVICIOS', 'OTROS'];

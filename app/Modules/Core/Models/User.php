@@ -306,7 +306,7 @@ class User extends Authenticatable
         $memo = app(self::PERMISSION_MEMO);
         $memoKey = "{$tenantId}|{$this->role}|{$customId}";
         if (! array_key_exists($cacheKey, $this->permissionCache) && isset($memo[$memoKey])) {
-            $this->permissionCache[$cacheKey] = $memo[$memoKey];
+            $this->permissionCache[$cacheKey] = $this->withOwnGrants($memo[$memoKey], $tenantId);
         }
         if (! array_key_exists($cacheKey, $this->permissionCache)) {
             // Rol propio de la empresa: parte de su rol base y aplica sus propias diferencias
@@ -334,11 +334,28 @@ class User extends Authenticatable
                 )));
             }
 
-            $this->permissionCache[$cacheKey] = $memo[$memoKey] = $slugs;
+            $memo[$memoKey] = $slugs;
+            $this->permissionCache[$cacheKey] = $this->withOwnGrants($slugs, $tenantId);
         }
 
         return $this->permissionCache[$cacheKey];
     }
+
+    /** Los de su rol + los que esa empresa le dio a esta persona (Roles y permisos › Por persona); una consulta por empresa */
+    private function withOwnGrants(array $slugs, ?int $tenantId): array
+    {
+        if (! $tenantId || ! (self::$grantsReady ??= \Illuminate\Support\Facades\Schema::hasTable('user_permission_grants'))) {
+            return $slugs;
+        }
+        $memo = app(self::PERMISSION_MEMO);
+        $memo["grants|{$tenantId}"] ??= UserPermissionGrant::withoutGlobalScopes()->where('user_permission_grants.tenant_id', $tenantId)
+            ->join('permissions', 'permissions.id', '=', 'user_permission_grants.permission_id')->toBase()->get(['user_id', 'slug'])
+            ->groupBy('user_id')->map(fn ($rows) => $rows->pluck('slug')->all())->all();
+
+        return array_values(array_unique([...$slugs, ...($memo["grants|{$tenantId}"][$this->id] ?? [])]));
+    }
+
+    private static ?bool $grantsReady = null;
 
     /**
      * Empresas que el Super Admin le asignó para supervisar además de la suya (user_tenant_access).

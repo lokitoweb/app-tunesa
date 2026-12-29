@@ -106,7 +106,7 @@ class PettyCashApprovalWebController extends Controller
                 $person = SignatoryWebController::eligible()->whereKey($value)->first();
                 match (true) {
                     ! $person                                       => $fail('Elige una persona activa con acceso a esta empresa.'),
-                    ! $person->hasPermission('petty_cash.authorize') => $fail('Su rol no puede autorizar caja chica: actívalo en Roles y permisos.'),
+                    ! $person->hasPermission('petty_cash.authorize') => $fail('Su rol no puede autorizar caja chica: actívalo en Roles y permisos, para su rol o solo para esta persona.'),
                     default                                         => null,
                 };
             }],

@@ -115,6 +115,7 @@ Route::middleware(['auth', 'web.tenant'])->group(function () {
         Route::get('/', [\App\Modules\Core\Controllers\Web\RoleWebController::class, 'index']);
         Route::post('/', [\App\Modules\Core\Controllers\Web\RoleWebController::class, 'store'])->name('.store');
         Route::delete('/custom/{role}', [\App\Modules\Core\Controllers\Web\RoleWebController::class, 'destroy'])->name('.destroy')->where('role', 'c-[a-z0-9-]+');
+        Route::put('/people/{user}', [\App\Modules\Core\Controllers\Web\RoleWebController::class, 'updatePerson'])->name('.person')->whereNumber('user');
         Route::put('/{role}', [\App\Modules\Core\Controllers\Web\RoleWebController::class, 'update'])->name('.update')->where('role', '[a-z0-9_-]+');
         Route::delete('/{role}', [\App\Modules\Core\Controllers\Web\RoleWebController::class, 'reset'])->name('.reset')->where('role', '[a-z0-9_-]+');
     });

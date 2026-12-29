@@ -20,10 +20,7 @@ final class SpreadsheetRows
      */
     public static function read(string $path, array $columns): array
     {
-        $reader = IOFactory::createReaderForFile($path);
-        $reader->setReadDataOnly(true);
-        $data = $reader->load($path)->getActiveSheet()->toArray(null, true, false, false);
-
+        $data = self::grid($path);
         $map = self::headerMap(array_shift($data) ?? [], $columns);
         $rows = [];
         foreach ($data as $i => $cells) {
@@ -37,6 +34,15 @@ final class SpreadsheetRows
         }
 
         return $rows;
+    }
+
+    /** Todas las celdas de la hoja activa, por fila y columna desde 0 */
+    public static function grid(string $path): array
+    {
+        $reader = IOFactory::createReaderForFile($path);
+        $reader->setReadDataOnly(true);
+
+        return $reader->load($path)->getActiveSheet()->toArray(null, true, false, false);
     }
 
     /** Plantilla .xlsx con los encabezados en negrita y una fila de ejemplo */

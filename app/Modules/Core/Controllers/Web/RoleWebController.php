@@ -47,6 +47,7 @@ class RoleWebController extends Controller
             'effective' => $this->roles->effective($tenant),
             'standard'  => $standard,
             'company'   => $tenant->company_name,
+            'people'    => $this->people($tenant, $custom->keyBy('slug')),
         ]);
     }
 
@@ -64,6 +65,34 @@ class RoleWebController extends Controller
         $this->audit->log('roles.created', null, ['role' => $role->slug, 'name' => $role->name, 'base' => $role->base_role]);
 
         return back()->with('success', "Rol «{$role->name}» creado con los permisos de su rol base: ajústalos y asígnalo en Colaboradores.");
+    }
+
+    /** Permisos extra de una persona en esta empresa, sin cambiarle el rol */
+    public function updatePerson(Request $request, int $user): RedirectResponse
+    {
+        $tenant = $this->tenant();
+        $data = $request->validate(['permissions' => ['present', 'array'], 'permissions.*' => ['string', 'max:100']]);
+        $person = $this->roles->people($tenant)->firstWhere('id', $user) ?? abort(404);
+        $diff = $this->roles->savePerson($tenant, $person, $data['permissions'], $request->user());
+        if ($diff['added'] || $diff['removed']) {
+            $this->audit->log('roles.person_updated', $person, ['name' => $person->full_name, 'added' => $diff['added'], 'removed' => $diff['removed']]);
+        }
+
+        return back()->with('success', "Permisos de {$person->full_name} guardados. Rigen desde su próxima pantalla.");
+    }
+
+    /** Personas con su rol en esta empresa (el rol propio solo existe en la suya) y lo que se les sumó */
+    private function people(Tenant $tenant, \Illuminate\Support\Collection $custom): \Illuminate\Support\Collection
+    {
+        $grants = $this->roles->grants($tenant);
+        $own = \App\Modules\Core\Models\Role::whereIn('slug', $custom->keys())->where('tenant_id', $tenant->id)->pluck('slug', 'id');
+
+        return $this->roles->people($tenant)->map(function ($u) use ($tenant, $custom, $grants, $own) {
+            $slug = (int) $u->tenant_id === $tenant->id ? ($own[$u->custom_role_id] ?? $u->role) : $u->role;
+
+            return ['id' => $u->id, 'name' => $u->full_name, 'role' => $slug, 'extra' => $grants[$u->id] ?? [],
+                'role_name' => $custom[$slug]['name'] ?? RolesAndPermissionsSeeder::ROLES[$slug][0]];
+        })->values();
     }
 
     public function destroy(string $role): RedirectResponse

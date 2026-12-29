@@ -3,42 +3,37 @@
 namespace App\Modules\Finance\Controllers\Api;
 
 use App\Modules\Core\Controllers\Controller;
-use App\Modules\Core\Services\AuditLogger;
-use App\Modules\Finance\Models\PaymentInstallment;
 use App\Modules\Finance\Models\Signatory;
+use App\Modules\Finance\Services\PaymentAuthorizations;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 /**
- * "Firma APP": la persona designada ve las órdenes de pago programadas y las autoriza desde
- * la app. Misma regla que el panel (PaymentInstallment::authorizeBy).
+ * "Firma APP": la persona designada ve las órdenes de pago programadas de todas sus empresas y las
+ * autoriza desde la app. Misma lista y regla que el panel (PaymentAuthorizations).
  */
 class PaymentAuthorizationController extends Controller
 {
+    public function __construct(private readonly PaymentAuthorizations $payments) {}
+
     public function index(Request $request): JsonResponse
     {
-        abort_unless(Signatory::canAuthorize($request->user()), 403, 'Solo la persona designada por la empresa autoriza pagos.');
+        $companies = Signatory::authorizableTenantIds($request->user());
+        abort_unless($companies, 403, 'Solo la persona designada por la empresa autoriza pagos.');
 
-        $pending = PaymentInstallment::with('requisition:id,code,series,number,detail,currency,supplier_id,purchase_order_number,service_order_number,invoice_number,installments,payment_kind,ordered_at',
-            'requisition.supplier:id,name,ruc')
-            ->where('status', 'pending')->whereNotNull('scheduled_for')->whereNull('authorized_at')
-            ->orderBy('scheduled_for')->limit(200)->get()
-            ->map(fn (PaymentInstallment $p) => [
-                'id' => $p->id, 'order' => $p->requisition?->orderNumber(), 'requisition' => $p->requisition?->code(),
-                'detail' => $p->requisition?->detail, 'supplier' => $p->requisition?->supplier?->only(['name', 'ruc']),
-                'invoice' => $p->requisition?->invoice_number, 'installment' => $p->installment, 'of' => $p->requisition?->installments,
-                'amount' => round((float) $p->amount - (float) $p->paid_amount, 2), 'currency' => $p->requisition?->currency,
-                'scheduled_for' => $p->scheduled_for?->toDateString(), 'due_date' => $p->due_date?->toDateString(),
-            ]);
+        $pending = $this->payments->pending($request->user());
+        if (count($companies) > 1) {
+            // La app instalada muestra el detalle: con varias empresas, de cuál es cada pago va delante
+            $pending = $pending->map(fn (array $p) => ['detail' => trim("{$p['company']} · {$p['detail']}", ' ·')] + $p);
+        }
 
         return response()->json(['success' => true, 'data' => $pending]);
     }
 
-    public function approve(Request $request, int $id, AuditLogger $audit): JsonResponse
+    public function approve(Request $request, int $id): JsonResponse
     {
-        $p = PaymentInstallment::with('requisition')->findOrFail($id);
-        $p->authorizeBy($request->user());
-        $audit->log('installment.authorized', $p->requisition, ['installment' => $p->installment, 'via' => 'app']);
+        abort_unless(Signatory::authorizableTenantIds($request->user()), 403, 'Solo la persona designada por la empresa autoriza pagos.');
+        $this->payments->authorize($request->user(), [$id], 'app');
 
         return response()->json(['success' => true, 'message' => 'Pago autorizado: tesorería ya puede pagarlo.']);
     }

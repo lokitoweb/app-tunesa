@@ -6,6 +6,8 @@ use App\Modules\Core\Models\Permission;
 use App\Modules\Core\Models\Role;
 use App\Modules\Core\Models\RolePermissionOverride;
 use App\Modules\Core\Models\Tenant;
+use App\Modules\Core\Models\User;
+use App\Modules\Core\Models\UserPermissionGrant;
 use App\Modules\ModuleRegistry;
 use Database\Seeders\RolesAndPermissionsSeeder;
 use Illuminate\Support\Facades\DB;
@@ -169,6 +171,54 @@ class RolePermissions
         \App\Modules\Core\Models\User::forgetPermissionMemo();
 
         return ['added' => array_values(array_diff($wanted, $before)), 'removed' => array_values(array_diff($before, $wanted))];
+    }
+
+    /**
+     * Fuera de los permisos por persona: quién marca asistencia se resuelve por rol en las consultas de todo el
+     * sistema (User::scopeClocking), así que se cambia en su rol.
+     */
+    private const ROLE_ONLY = ['attendance.mark'];
+
+    /** Personal de gestión con acceso a la empresa (los administradores ya tienen todo; el colaborador no entra al panel) */
+    public function people(Tenant $tenant): \Illuminate\Support\Collection
+    {
+        return User::withoutGlobalScopes()->whereNull('deleted_at')->where('status', 'active')
+            ->whereIn('role', array_diff(self::EDITABLE, [Role::EMPLOYEE]))
+            ->where(fn ($q) => $q->where('tenant_id', $tenant->id)->orWhereIn('id', DB::table('user_tenant_access')->where('tenant_id', $tenant->id)->select('user_id')))
+            ->orderBy('first_name')->orderBy('last_name')->get();
+    }
+
+    /** @return array<int, list<string>> persona => permisos extra en la empresa */
+    public function grants(Tenant $tenant): array
+    {
+        return UserPermissionGrant::withoutGlobalScopes()->where('tenant_id', $tenant->id)->with('permission:id,slug')->get()
+            ->groupBy('user_id')->map(fn ($rows) => $rows->pluck('permission.slug')->all())->all();
+    }
+
+    /**
+     * Guarda los permisos extra de una persona sin tocar su rol. Lo que quien guarda no puede otorgar conserva su estado.
+     *
+     * @param  list<string>  $wanted
+     * @return array{added: list<string>, removed: list<string>}
+     */
+    public function savePerson(Tenant $tenant, User $person, array $wanted, User $by): array
+    {
+        $grantable = array_diff(collect($this->grantable($tenant, $by))->flatten(1)->pluck('slug')->all(), self::ROLE_ONLY);
+        $before = $this->grants($tenant)[$person->id] ?? [];
+        $wanted = array_values(array_unique([...array_intersect($wanted, $grantable), ...array_diff($before, $grantable)]));
+        $added = array_values(array_diff($wanted, $before));
+        $removed = array_values(array_diff($before, $wanted));
+
+        DB::transaction(function () use ($tenant, $person, $by, $added, $removed) {
+            UserPermissionGrant::withoutGlobalScopes()->where('tenant_id', $tenant->id)->where('user_id', $person->id)
+                ->whereIn('permission_id', Permission::whereIn('slug', $removed)->select('id'))->delete();
+            foreach (Permission::whereIn('slug', $added)->pluck('id') as $id) {
+                UserPermissionGrant::create(['tenant_id' => $tenant->id, 'user_id' => $person->id, 'permission_id' => $id, 'granted_by' => $by->id]);
+            }
+        });
+        User::forgetPermissionMemo();
+
+        return ['added' => $added, 'removed' => $removed];
     }
 
     public function reset(Tenant $tenant, string $role, ?\App\Modules\Core\Models\User $actor = null): void
