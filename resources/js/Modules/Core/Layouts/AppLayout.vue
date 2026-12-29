@@ -169,6 +169,11 @@ onUnmounted(() => {
                 <div class="sidebar-shield-btn" title="ERP Verificado · Conexión Cifrada SSL">
                     <i class="bi bi-shield-check"></i>
                 </div>
+                <span v-if="page.props.brand.credit" class="sidebar-credit link-label">
+                    {{ page.props.brand.credit.label }}
+                    <a v-if="page.props.brand.credit.url" :href="page.props.brand.credit.url" target="_blank" rel="noopener noreferrer">{{ page.props.brand.credit.name }}</a>
+                    <b v-else>{{ page.props.brand.credit.name }}</b>
+                </span>
             </div>
         </aside>
         <div class="sidebar-backdrop" :class="{ 'is-open': drawerOpen }" aria-hidden="true" @click="drawerOpen = false"></div>

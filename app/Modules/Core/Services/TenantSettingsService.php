@@ -178,6 +178,12 @@ class TenantSettingsService
             'remove_login_backgrounds'   => ['sometimes', 'array'],
             'remove_login_backgrounds.*' => ['string', 'max:255'],
             'login_slide_seconds'        => ['sometimes', 'nullable', 'integer', 'between:4,30'],
+            // «Powered by …» (solo el Super Admin, en la plataforma: ver update())
+            'credit_label'    => ['sometimes', 'nullable', 'string', 'max:40'],
+            'credit_name'     => ['sometimes', 'required', 'string', 'max:60'],
+            'credit_url'      => ['sometimes', 'nullable', 'url:https', 'max:255'],
+            'credit_on_login' => ['sometimes', 'boolean'],
+            'credit_on_panel' => ['sometimes', 'boolean'],
 
             'api_base_url'            => ['sometimes', 'nullable', 'url:https', 'max:255', 'not_regex:/\/api\/?$/i'],
             'min_supported_version'   => ['sometimes', 'nullable', 'string', 'max:40', self::SEMVER],
@@ -285,6 +291,8 @@ class TenantSettingsService
     {
         return [
             'api_base_url.url'        => 'La URL de la API debe empezar con https://.',
+            'credit_name.required'    => 'Escribe el nombre de la empresa que desarrolló el sistema.',
+            'credit_url.url'          => 'La página debe empezar con https://.',
             'webhook_secret.min'      => 'El secreto del webhook debe tener al menos 16 caracteres. Usa "Regenerar secreto" para crear uno seguro.',
             'api_base_url.not_regex'  => 'Escribe la URL sin /api al final (la app la agrega).',
             'min_supported_version.regex' => 'Usa el formato de versión 1.2.3.',
@@ -346,6 +354,9 @@ class TenantSettingsService
         $canServices = (bool) $actor?->isSuperAdmin();
         if (! $canServices) {
             $data = array_diff_key($data, array_flip(TenantSetting::SERVICE_FIELDS));
+        }
+        if (! $canServices || $tenant) {
+            $data = array_diff_key($data, array_flip(TenantSetting::CREDIT_FIELDS));
         }
 
         $row     = TenantSetting::editableRowFor($tenant);

@@ -287,6 +287,39 @@
                         </div>
                     </div>
 
+                    {{-- Créditos del desarrollador («Powered by …»): valen para toda la plataforma, solo el Super Admin --}}
+                    @if(auth()->user()->isSuperAdmin() && $has('credit_name'))
+                        <div class="card border-0 shadow-sm branding-card">
+                            <div class="card-header border-0 bg-transparent pt-3 pb-2 px-3">
+                                <h2 class="h6 fw-bold mb-0 text-primary-emphasis">Créditos del desarrollador</h2>
+                                <small class="settings-helper-text">{{ $isGlobal ? 'Quién desarrolló el sistema. Se ve igual en todas las empresas.' : 'Son iguales en todas las empresas: se editan aquí con «Todas las empresas» elegida en el selector superior.' }}</small>
+                            </div>
+                            @if($isGlobal)
+                                <div class="card-body p-3 pt-1">
+                                    <div class="row g-3">
+                                        @foreach(['credit_label' => ['Texto previo', 'text', 40, 'col-sm-4'], 'credit_name' => ['Nombre de la empresa', 'text', 60, 'col-sm-8'], 'credit_url' => ['Página web que se abre al hacer clic', 'url', 255, 'col-12']] as $key => [$label, $type, $max, $col])
+                                            <div class="{{ $col }}">
+                                                <label for="{{ $key }}" class="form-label small fw-semibold text-body mb-1">{{ $label }}</label>
+                                                <input type="{{ $type }}" id="{{ $key }}" name="{{ $key }}" maxlength="{{ $max }}" value="{{ old($key, $key === 'credit_url' ? $row->credit_url : $effective->{$key}) }}" class="form-control form-control-sm @error($key) is-invalid @enderror">
+                                                @error($key)<div class="invalid-feedback">{{ $message }}</div>@enderror
+                                            </div>
+                                        @endforeach
+                                        <div class="col-12">
+                                            <small class="settings-helper-text d-block mb-2">La página debe empezar con https://. Vacía, el nombre se muestra sin enlace.</small>
+                                            @foreach(['credit_on_login' => 'Mostrar en el inicio de sesión', 'credit_on_panel' => 'Mostrar en el menú del sistema'] as $key => $label)
+                                                <div class="form-check form-switch">
+                                                    <input type="hidden" name="{{ $key }}" value="0">
+                                                    <input class="form-check-input" type="checkbox" role="switch" id="{{ $key }}" name="{{ $key }}" value="1" @checked(old($key, $effective->{$key}))>
+                                                    <label class="form-check-label small" for="{{ $key }}">{{ $label }}</label>
+                                                </div>
+                                            @endforeach
+                                        </div>
+                                    </div>
+                                </div>
+                            @endif
+                        </div>
+                    @endif
+
                     {{-- Vista Previa de Marca --}}
                     <div class="card border-0 shadow-sm branding-card">
                         <div class="card-header border-0 bg-transparent pt-3 pb-2 px-3">

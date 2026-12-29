@@ -79,7 +79,15 @@ class TenantSetting extends Model
         'login_email_domain'      => null,   // defaults(): LOGIN_EMAIL_DOMAIN o el dominio de la instalación
         // Fondo del login: segundos de cada imagen
         'login_slide_seconds'     => 8,
+        // Quién desarrolló el sistema («Powered by …»)
+        'credit_label'            => 'Powered by',
+        'credit_name'             => 'ESOLUTIONSNET',
+        'credit_on_login'         => true,
+        'credit_on_panel'         => true,
     ];
+
+    /** Crédito del desarrollador: solo lo cambia el Super Admin y vale para toda la plataforma */
+    public const CREDIT_FIELDS = ['credit_label', 'credit_name', 'credit_url', 'credit_on_login', 'credit_on_panel'];
 
     /**
      * Fondos del login si nadie cargó los suyos. Fotos de Unsplash (licencia libre, uso
@@ -126,6 +134,7 @@ class TenantSetting extends Model
         // Alertas de vencimientos (propias de cada empresa)
         'expiry_alert_emails', 'expiry_alert_telegram_chats', 'expiry_alert_days',
         'minimum_wage', 'family_allowance_pct',
+        ...self::CREDIT_FIELDS,
     ];
 
     /** Credenciales de servicios externos: las administra solo el SuperAdmin (plataforma o empresa) */
@@ -145,7 +154,7 @@ class TenantSetting extends Model
     public const SECRET_FIELDS = ['webhook_secret', 'maps_api_key', 'fcm_service_account_json', 'migo_api_token', 'nubefact_token', 'smtp_password', 'telegram_bot_token'];
 
     /** Solo valen en la fila global: una empresa usa sus columnas de `tenants` */
-    public const PLATFORM_ONLY = ['logo_path', 'primary_color', 'secondary_color', 'fcm_service_account_json'];
+    public const PLATFORM_ONLY = ['logo_path', 'primary_color', 'secondary_color', 'fcm_service_account_json', ...self::CREDIT_FIELDS];
 
     /** Propios de cada empresa: no se heredan de la plataforma */
     public const NOT_INHERITED = ['trade_name', 'webhook_url', 'webhook_secret', 'notification_endpoint', 'expiry_alert_emails', 'expiry_alert_telegram_chats'];
@@ -171,6 +180,7 @@ class TenantSetting extends Model
         'smtp_host', 'smtp_port', 'smtp_encryption', 'smtp_username', 'smtp_password', 'mail_from_address', 'mail_from_name',
         'telegram_bot_token', 'expiry_alert_emails', 'expiry_alert_telegram_chats', 'expiry_alert_days',
         'minimum_wage', 'family_allowance_pct',
+        ...self::CREDIT_FIELDS,
     ];
 
     protected $hidden = ['webhook_secret', 'maps_api_key', 'fcm_service_account_json', 'migo_api_token', 'nubefact_token', 'smtp_password', 'telegram_bot_token'];
@@ -212,6 +222,8 @@ class TenantSetting extends Model
         'exit_reminder_minutes'   => 'integer',
         'login_backgrounds'       => 'array',
         'login_slide_seconds'     => 'integer',
+        'credit_on_login'         => 'boolean',
+        'credit_on_panel'         => 'boolean',
     ];
 
     /** Monto de la asignación familiar: % de la remuneración mínima (Regímenes laborales) */
@@ -603,6 +615,19 @@ class TenantSetting extends Model
         return $paths
             ? array_map(fn (string $p) => self::publicUrl($p), $paths)
             : array_map(fn (string $p) => asset($p), self::DEFAULT_LOGIN_BACKGROUNDS);
+    }
+
+    /**
+     * «Powered by …» para un lugar ('login' o 'panel'); null si ahí está oculto. El enlace se lee de la fila de la
+     * plataforma: sin página, el nombre sale sin enlace.
+     *
+     * @return array{label: ?string, name: string, url: ?string}|null
+     */
+    public function credit(string $where): ?array
+    {
+        return $this->{"credit_on_{$where}"} ? [
+            'label' => $this->credit_label, 'name' => $this->credit_name, 'url' => $this->globalRow?->credit_url,
+        ] : null;
     }
 
     /** Segundos que se muestra cada fondo del login (4 a 30) */

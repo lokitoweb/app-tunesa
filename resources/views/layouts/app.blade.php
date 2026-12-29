@@ -57,6 +57,7 @@
             <div class="sidebar-shield-btn" title="ERP Verificado · Conexión Cifrada SSL">
                 <i class="bi bi-shield-check"></i>
             </div>
+            @include('layouts.partials.credit', ['credit' => $brandSettings->credit('panel'), 'class' => 'sidebar-credit link-label'])
         </div>
     </aside>
     <div class="sidebar-backdrop" id="sidebarBackdrop" aria-hidden="true"></div>

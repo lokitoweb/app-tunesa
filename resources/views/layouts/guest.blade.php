@@ -21,7 +21,7 @@
     <link rel="stylesheet" href="{{ asset('vendor/bootstrap/bootstrap.min.css') }}">
     <link rel="stylesheet" href="{{ asset('vendor/bootstrap-icons/bootstrap-icons.min.css') }}">
     <link rel="stylesheet" href="{{ asset('css/panel.css') }}">
-    <link rel="stylesheet" href="{{ asset('css/auth.css') }}?v=23">
+    <link rel="stylesheet" href="{{ asset('css/auth.css') }}?v=24">
     @include('layouts.partials.brand-head', ['brandSettings' => $brandSettings])
 </head>
 <body class="gn-auth-body">
@@ -102,6 +102,7 @@
         {{-- Barra Inferior: Solo Texto Puro sin Pill, Administrable con Año Dinámico --}}
         <footer class="antigravity-bottom-bar">
             <p class="antigravity-bottom-text">ERP Corporativo • {{ $brandSettings->tradeName() }} • Transportes y Encomiendas • © {{ date('Y') }}</p>
+            @include('layouts.partials.credit', ['credit' => $brandSettings->credit('login'), 'class' => 'antigravity-bottom-text antigravity-credit'])
         </footer>
     </div>
 

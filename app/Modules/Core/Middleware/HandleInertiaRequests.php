@@ -73,6 +73,7 @@ class HandleInertiaRequests extends Middleware
                     'logo_url'      => $logo,
                     'default_logo'  => $settings->usesDefaultLogo(),
                     'logo_dark_url' => $logoDark && $logoDark !== $logo ? $logoDark : null,
+                    'credit'        => $settings->credit('panel'),
                 ];
             },
             'nav'     => fn () => $user ? PanelNavigation::for($user, $request) : [],
