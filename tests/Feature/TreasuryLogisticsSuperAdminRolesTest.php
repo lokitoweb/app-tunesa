@@ -188,6 +188,81 @@ class TreasuryLogisticsSuperAdminRolesTest extends TestCase
         $this->post("/requisitions/{$r->id}/review", ['decision' => 'approved'])->assertForbidden();
     }
 
+    public function test_company_access_lists_anyone_with_the_panel_and_assigns_person_by_person(): void
+    {
+        $illari = $this->makeTenant('illari', ['company_name' => 'Illari']);
+        $this->makeBranch($illari, ['name' => 'SEDE ILLARI', 'document_series' => 'ILLA01']);
+        $tunesa = $this->makeTenant('tunesa', ['company_name' => 'Tunesa Express']);
+        $root = $this->makeUser(null, 'super_admin');
+
+        // Turismo: "Operador logístico" es un rol propio basado en Colaborador, con panel y requerimientos
+        $roles = app(RolePermissions::class);
+        $operator = $roles->createCustom($this->tn, 'Operador logístico', 'employee', null);
+        $roles->save($this->tn, $operator->slug, [...$roles->effective($this->tn)[$operator->slug],
+            'dashboard.view', 'suppliers.view', 'requisitions.create', 'requisitions.view_all', 'purchasing.manage'], $root->id);
+        $pedro = $this->makeUser($this->tn, 'employee', ['first_name' => 'Pedro', 'last_name' => 'Operador', 'custom_role_id' => $operator->id]);
+        // Tunesa Express: Alice, operadora logística (rol Logística), se queda solo en su empresa
+        $alice = $this->makeUser($tunesa, 'logistics', ['first_name' => 'Alice', 'last_name' => 'Logística']);
+        // El de finanzas que paga en todas: Tesorería
+        $pago = $this->makeUser($this->tn, 'treasury', ['first_name' => 'Pablo', 'last_name' => 'Finanzas']);
+        // Ni un colaborador sin panel ni RR. HH./Supervisor cambian
+        $this->makeUser($this->tn, 'employee', ['first_name' => 'Cajero', 'last_name' => 'Sinpanel']);
+        $hr = $this->makeUser($this->tn, 'hr_manager', ['first_name' => 'Rosa', 'last_name' => 'RRHH']);
+        $sup = $this->makeUser($this->tn, 'supervisor', ['first_name' => 'Juan', 'last_name' => 'Supervisor']);
+        User::forgetPermissionMemo();
+
+        app(TenantContext::class)->clear();
+        $this->actingAs($root)->get('/settings/company-access')->assertOk()
+            ->assertSee('Pedro Operador')->assertSee('Operador logístico')->assertSee('Alice Logística')->assertSee('Pablo Finanzas')
+            ->assertSee('Rosa RRHH')->assertSee('Juan Supervisor')->assertDontSee('Cajero Sinpanel');
+
+        $others = [$this->cyp->id, $illari->id];
+        $this->put('/settings/company-access', [
+            'people' => [$pedro->id, $alice->id, $pago->id, $hr->id, $sup->id],
+            'access' => [$pedro->id => $others, $pago->id => [...$others, $tunesa->id], $hr->id => $others, $sup->id => [$this->cyp->id]],
+        ])->assertSessionHasNoErrors();
+        $this->assertEqualsCanonicalizing($others, $pedro->fresh()->extraTenantIds());
+        $this->assertEqualsCanonicalizing([...$others, $tunesa->id], $pago->fresh()->extraTenantIds());
+        $this->assertEqualsCanonicalizing($others, $hr->fresh()->extraTenantIds());
+        $this->assertSame([$this->cyp->id], $sup->fresh()->extraTenantIds());
+        $this->assertSame([], $alice->fresh()->extraTenantIds());
+        $this->flushSession();
+
+        // Pedro cambia a Illari y trabaja ahí con su rol propio: registra un requerimiento y cotiza
+        app(TenantContext::class)->clear();
+        $this->actingAs($pedro->fresh())->post('/admin/switch-tenant', ['tenant_id' => $illari->id])->assertRedirect();
+        $this->get('/requisitions')->assertOk();
+        $this->get('/products')->assertOk();
+        $this->post('/requisitions', [
+            'requested_at' => now()->toDateString(), 'detail' => 'Llantas Illari', 'agency' => 'SEDE ILLARI', 'requester_id' => $pedro->id,
+            'classification' => 'REPUESTOS', 'priority' => 'NORMAL', 'items' => [['product' => 'Llanta', 'unit' => 'UNIDAD (BIENES)', 'quantity' => 2]],
+        ])->assertSessionHasNoErrors();
+        $this->assertSame($illari->id, (int) Requisition::withoutGlobalScopes()->latest('id')->value('tenant_id'));
+        // Pero sigue sin lo que su rol no tiene
+        $this->get('/treasury')->assertForbidden();
+        // Y a Tunesa Express no entra (no se la asignaron)
+        $this->post('/admin/switch-tenant', ['tenant_id' => $tunesa->id])->assertForbidden();
+        $this->flushSession();
+
+        // Su rol propio no rige en una empresa que no le asignaron
+        $this->assertFalse($pedro->fresh()->permissionSlugs($tunesa->id) === $pedro->fresh()->permissionSlugs($illari->id));
+        $this->assertNotContains('requisitions.create', $pedro->fresh()->permissionSlugs($tunesa->id));
+
+        // Alice sigue solo en Tunesa Express
+        app(TenantContext::class)->clear();
+        $this->actingAs($alice->fresh())->post('/admin/switch-tenant', ['tenant_id' => $this->tn->id])->assertForbidden();
+        $this->flushSession();
+
+        // El de finanzas paga en todas
+        foreach ([$this->cyp, $illari, $tunesa] as $company) {
+            app(TenantContext::class)->clear();
+            $this->actingAs($pago->fresh())->post('/admin/switch-tenant', ['tenant_id' => $company->id])->assertRedirect();
+            $this->get('/treasury')->assertOk();
+            $this->assertSame($company->id, app(TenantContext::class)->id());
+            $this->flushSession();
+        }
+    }
+
     // ── Super Admin aprueba como la persona designada ────────────────────────────────────────────
 
     public function test_super_admin_approves_and_rejects_in_any_company_even_with_a_designated_reviewer(): void

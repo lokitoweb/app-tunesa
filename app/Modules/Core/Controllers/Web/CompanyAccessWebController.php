@@ -21,16 +21,26 @@ class CompanyAccessWebController extends Controller
     /** Roles que supervisan o gestionan (un colaborador sin rol de gestión no tiene panel que compartir) */
     public const ROLES = ['company_admin', 'hr_manager', 'manager', 'accountant', 'logistics', 'treasury', 'supervisor'];
 
+    /**
+     * Quién se puede asignar: los roles de gestión y cualquier otra persona que entre al panel en su empresa (p. ej. un
+     * Colaborador con el rol propio "Operador logístico" o con permisos por persona). Siempre persona por persona.
+     */
+    private function eligible(\Illuminate\Database\Eloquent\Builder $query): \Illuminate\Support\Collection
+    {
+        return $query->whereNotNull('tenant_id')->whereNull('deleted_at')->where('status', 'active')->where('role', '!=', 'super_admin')->get()
+            ->filter(fn (User $u) => in_array($u->role, self::ROLES, true) || in_array('dashboard.view', $u->permissionSlugs((int) $u->tenant_id), true))
+            ->values();
+    }
+
     public function index(Request $request): View
     {
         abort_unless($request->user()->isSuperAdmin(), 403);
 
         $companies = Tenant::where('status', 'active')->orderBy('company_name')->get(['id', 'company_name']);
-        $people = User::withoutGlobalScopes()->whereNotNull('tenant_id')->whereNull('deleted_at')->where('status', 'active')
-            ->whereIn('role', self::ROLES)->whereIn('tenant_id', $companies->modelKeys())
-            ->with(['jobPosition:id,name', 'extraTenants:tenants.id', 'tenant:id,company_name'])
+        $people = $this->eligible(User::withoutGlobalScopes()->whereIn('tenant_id', $companies->modelKeys())
+            ->with(['jobPosition:id,name', 'extraTenants:tenants.id', 'tenant:id,company_name', 'customRole:id,name'])
             ->orderBy('first_name')->orderBy('last_name')
-            ->get(['id', 'tenant_id', 'first_name', 'last_name', 'role', 'position', 'position_id', 'email']);
+            ->select(['id', 'tenant_id', 'first_name', 'last_name', 'role', 'custom_role_id', 'position', 'position_id', 'email']));
 
         return view('settings.company-access', compact('companies', 'people'));
     }
@@ -47,8 +57,7 @@ class CompanyAccessWebController extends Controller
         ]);
 
         $active = Tenant::where('status', 'active')->pluck('company_name', 'id');
-        $people = User::withoutGlobalScopes()->whereIn('id', $data['people'])->whereNotNull('tenant_id')
-            ->where('status', 'active')->whereIn('role', self::ROLES)->get();
+        $people = $this->eligible(User::withoutGlobalScopes()->whereIn('id', $data['people']));
         $changed = 0;
 
         DB::transaction(function () use ($people, $data, $active, $request, $audit, &$changed) {

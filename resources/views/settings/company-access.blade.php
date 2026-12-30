@@ -6,7 +6,7 @@
 <header class="page-head">
     <div class="page-head-text">
         <h1 class="page-title">Acceso a varias empresas</h1>
-        <p class="page-subtitle">Asigna a supervisores, gerentes y demás roles de gestión otras empresas del grupo para supervisarlas con su mismo rol. Siguen siendo de su empresa: ahí marcan su asistencia y está su legajo.</p>
+        <p class="page-subtitle">Asigna, persona por persona, otras empresas del grupo a quien entra al panel (supervisores, RR. HH., gerencia, logística, tesorería y roles propios) para trabajar en ellas con su mismo rol. Siguen siendo de su empresa: ahí marcan su asistencia y está su legajo.</p>
     </div>
 </header>
 
@@ -57,12 +57,16 @@
                     @foreach($people as $p)
                         @php $granted = $p->extraTenants->pluck('id')->map(fn ($id) => (int) $id)->all(); @endphp
                         <tr data-access-row data-company="{{ $p->tenant_id }}"
-                            data-search="{{ mb_strtolower($p->first_name . ' ' . $p->last_name . ' ' . ($p->jobPosition?->name ?? $p->position) . ' ' . label('user_role', $p->role)) }}">
+                            data-search="{{ mb_strtolower($p->first_name . ' ' . $p->last_name . ' ' . ($p->jobPosition?->name ?? $p->position) . ' ' . label('user_role', $p->role) . ' ' . $p->customRole?->name) }}">
                             <td>
                                 <input type="hidden" name="people[]" value="{{ $p->id }}">
                                 <div class="fw-semibold">{{ $p->first_name }} {{ $p->last_name }}</div>
                                 <div class="small text-body-secondary">
-                                    <x-status-badge type="user_role" :value="$p->role" />
+                                    @if($p->customRole)
+                                        <span class="badge text-bg-light border" title="Rol propio de su empresa">{{ $p->customRole->name }}</span>
+                                    @else
+                                        <x-status-badge type="user_role" :value="$p->role" />
+                                    @endif
                                     @if($p->jobPosition?->name ?? $p->position) <span class="ms-1">{{ $p->jobPosition?->name ?? $p->position }}</span> @endif
                                 </div>
                             </td>
