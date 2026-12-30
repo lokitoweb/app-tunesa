@@ -19,7 +19,7 @@ use Illuminate\View\View;
 class CompanyAccessWebController extends Controller
 {
     /** Roles que supervisan o gestionan (un colaborador sin rol de gestión no tiene panel que compartir) */
-    public const ROLES = ['company_admin', 'hr_manager', 'manager', 'accountant', 'logistics', 'supervisor'];
+    public const ROLES = ['company_admin', 'hr_manager', 'manager', 'accountant', 'logistics', 'treasury', 'supervisor'];
 
     public function index(Request $request): View
     {

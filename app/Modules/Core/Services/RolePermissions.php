@@ -23,7 +23,7 @@ use Illuminate\Support\Facades\DB;
 class RolePermissions
 {
     /** Roles que cada empresa puede ajustar */
-    public const EDITABLE = [Role::HR_MANAGER, Role::MANAGER, Role::ACCOUNTANT, Role::SUPERVISOR, Role::LOGISTICS, Role::EMPLOYEE];
+    public const EDITABLE = [Role::HR_MANAGER, Role::MANAGER, Role::ACCOUNTANT, Role::SUPERVISOR, Role::LOGISTICS, Role::TREASURY, Role::EMPLOYEE];
 
     /** Nunca se otorgan a un rol de empresa */
     public const LOCKED = ['tenants.manage', 'roles.manage'];

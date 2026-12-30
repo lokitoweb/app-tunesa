@@ -159,6 +159,7 @@ const filtered = () => props.filters.search || props.filters.stage || props.filt
                                     <span v-if="r.is_direct" class="status-pill tone-blue" title="Pago directo de Tesorería">PG</span>
                                 </div>
                                 <div class="cell-sub tabular">{{ r.requested_at }}</div>
+                                <div v-if="r.company" class="cell-sub">{{ r.company }}</div>
                             </td>
                             <td data-label="Detalle" class="cell-main">
                                 <div class="min-w-0">

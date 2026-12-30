@@ -9,7 +9,7 @@
     $companies = $canTransfer
         ? \App\Modules\Core\Models\Tenant::where('status', 'active')->where('id', '!=', $employee->tenant_id)->orderBy('company_name')->get(['id', 'company_name'])
         : collect();
-    $roles = collect(['employee', 'supervisor', 'logistics', 'accountant', 'manager', 'hr_manager', 'company_admin'])
+    $roles = collect(['employee', 'supervisor', 'logistics', 'treasury', 'accountant', 'manager', 'hr_manager', 'company_admin'])
         ->filter(fn ($r) => auth()->user()->canAssignRole($r));
 @endphp
 

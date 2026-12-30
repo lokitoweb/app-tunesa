@@ -8,6 +8,7 @@
         'supervisor'    => 'Supervisor de turno u obra',
         'accountant'    => 'Contabilidad (boletas, planilla y reportes)',
         'logistics'     => 'Logística (proveedores, requerimientos y órdenes)',
+        'treasury'      => 'Tesorería (pagos, caja chica, costos fijos y conciliación)',
         'hr_manager'    => 'Encargado de RRHH',
         'manager'       => 'Gerencia (indicadores y reportes, solo lectura)',
         'company_admin' => 'Administrador de la empresa',

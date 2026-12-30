@@ -772,7 +772,7 @@ Estilos del Modal Dialog de Nuevo Colaborador
             @endif
             <select id="role" name="role" class="filter-select" data-label="Rol" aria-label="Rol">
                 <option value="">Todos los roles</option>
-                @foreach(['employee', 'supervisor', 'accountant', 'logistics', 'hr_manager', 'manager', 'company_admin'] as $r)
+                @foreach(['employee', 'supervisor', 'accountant', 'logistics', 'treasury', 'hr_manager', 'manager', 'company_admin'] as $r)
                     <option value="{{ $r }}" @selected(request('role') == $r)>{{ $roleLabels[$r] ?? ucfirst($r) }}</option>
                 @endforeach
             </select>

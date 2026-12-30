@@ -24,6 +24,7 @@ class Role extends Model
     public const ACCOUNTANT    = 'accountant';
     public const SUPERVISOR    = 'supervisor';
     public const LOGISTICS     = 'logistics';
+    public const TREASURY      = 'treasury';
     public const EMPLOYEE      = 'employee';
 
     public const ALL = [
@@ -34,6 +35,7 @@ class Role extends Model
         self::ACCOUNTANT,
         self::SUPERVISOR,
         self::LOGISTICS,
+        self::TREASURY,
         self::EMPLOYEE,
     ];
 
