@@ -1003,10 +1003,14 @@ class RequisitionWebController extends Controller
     /**
      * Quién valida: las personas designadas en Apoderados y firmas o, si no hay, quien tenga
      * requisitions.approve. El Express (bajo el tope) lo valida la jefatura inmediata (supervisor de la
-     * sede de quien solicita) o quien tenga el permiso. El Super Admin puede en cualquier empresa. Nadie valida lo que registró o pidió.
+     * sede de quien solicita) o quien tenga el permiso. El Super Admin puede en cualquier empresa, también lo que él mismo
+     * registró o pidió (prueba el flujo completo). Nadie más valida lo que registró o pidió.
      */
     private function canReview(Requisition $r, User $user): bool
     {
+        if ($user->isSuperAdmin()) {
+            return true;
+        }
         if ($r->belongsToUser($user)) {
             return false;
         }

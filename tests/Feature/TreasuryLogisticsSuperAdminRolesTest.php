@@ -254,17 +254,47 @@ class TreasuryLogisticsSuperAdminRolesTest extends TestCase
         $this->post('/requisitions/999999/review', ['decision' => 'approved'])->assertNotFound();
     }
 
-    public function test_super_admin_still_cannot_approve_what_he_registered_or_requested(): void
+    public function test_super_admin_can_approve_what_he_registered_or_requested_but_nobody_else_can(): void
     {
+        $this->designateRocio();
         $root = $this->makeUser(null, 'super_admin');
         $boss = $this->makeUser($this->tn, 'supervisor');
-        $r = $this->register($boss, $this->tn);
-        $r->forceFill(['requester_id' => $root->id])->saveQuietly();
+        $emp = $this->makeUser($this->tn, 'employee');
 
+        // Lo registra el Super Admin (con la empresa elegida) a nombre de un colaborador y lo aprueba él mismo
         app(TenantContext::class)->clear();
-        $this->actingAs($root)->get("/requisitions/{$r->id}")->assertInertia(fn ($p) => $p->where('can.approve', false));
-        $this->post("/requisitions/{$r->id}/review", ['decision' => 'approved'])->assertForbidden();
-        $this->assertSame('requested', $r->fresh()->stage);
+        $this->actingAs($root)->post('/admin/switch-tenant', ['tenant_id' => $this->tn->id])->assertRedirect();
+        $this->post('/requisitions', [
+            'requested_at' => now()->toDateString(), 'detail' => 'Prueba del flujo', 'agency' => 'AG. TRUJILLO', 'requester_id' => $emp->id,
+            'classification' => 'REPUESTOS', 'priority' => 'NORMAL', 'items' => [['product' => 'Faro', 'unit' => 'UNIDAD (BIENES)', 'quantity' => 1]],
+        ])->assertSessionHasNoErrors();
+        $mine = Requisition::withoutGlobalScopes()->latest('id')->first();
+        $this->assertSame($root->id, $mine->user_id);
+        $this->get("/requisitions/{$mine->id}")->assertInertia(fn ($p) => $p->where('can.approve', true));
+        $this->post("/requisitions/{$mine->id}/review", ['decision' => 'rejected', 'notes' => 'Prueba'])->assertSessionHasNoErrors();
+        $this->post("/requisitions/{$mine->id}/review", ['decision' => 'approved'])->assertSessionHasNoErrors();
+        $this->assertSame(['approved', $root->id], [$mine->fresh()->stage, $mine->fresh()->reviewed_by_id]);
+        $this->flushSession();
+
+        // Uno pedido a su nombre, desde la vista global
+        $asked = $this->register($boss, $this->tn);
+        $asked->forceFill(['requester_id' => $root->id])->saveQuietly();
+        app(TenantContext::class)->clear();
+        $this->actingAs($root)->post("/requisitions/{$asked->id}/review", ['decision' => 'approved'])->assertSessionHasNoErrors();
+        $this->assertSame('approved', $asked->fresh()->stage);
+
+        // Los demás roles siguen sin aprobar lo suyo: Gerencia, la administradora designada y la jefatura en el Express
+        $manager = $this->makeUser($this->tn, 'manager');
+        $own = $this->register($manager, $this->tn);
+        app(TenantContext::class)->clear();
+        $this->actingAs($manager)->get("/requisitions/{$own->id}")->assertInertia(fn ($p) => $p->where('can.approve', false));
+        $this->post("/requisitions/{$own->id}/review", ['decision' => 'approved'])->assertForbidden();
+        $admin = $this->makeUser($this->tn, 'company_admin');
+        $ownAdmin = $this->register($admin, $this->tn);
+        $ownAdmin->forceFill(['is_express' => true])->saveQuietly();
+        app(TenantContext::class)->clear();
+        $this->actingAs($admin)->post("/requisitions/{$ownAdmin->id}/review", ['decision' => 'approved'])->assertForbidden();
+        $this->assertSame(['requested', 'requested'], [$own->fresh()->stage, $ownAdmin->fresh()->stage]);
     }
 
     public function test_super_admin_sees_the_pending_count_in_the_menu_in_the_global_view(): void
