@@ -69,6 +69,22 @@ class FixedCost extends Model
         return $batch;
     }
 
+    /**
+     * Guarda en un lote nuevo cuotas ya calculadas (exportación de cuotas del ERP): cada una trae su fecha, monto, número
+     * de cuota, banco, cuenta y detracción (llamar dentro de una transacción).
+     *
+     * @param  list<array<string, mixed>>  $installments
+     */
+    public static function issueInstallments(array $common, array $installments): int
+    {
+        $batch = (int) static::lockForUpdate()->max('batch') + 1;
+        foreach ($installments as $item) {
+            static::create(['period' => substr($item['date'], 0, 7), 'frequency' => 30, 'batch' => $batch, 'is_active' => true] + $item + $common);
+        }
+
+        return $batch;
+    }
+
     public function branch(): BelongsTo
     {
         return $this->belongsTo(\App\Modules\Core\Models\Branch::class);

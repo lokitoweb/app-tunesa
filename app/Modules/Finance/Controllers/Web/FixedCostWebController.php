@@ -56,8 +56,9 @@ class FixedCostWebController extends Controller
         }
         $sum = fn ($items) => $items->groupBy('currency')->map(fn ($g) => round((float) $g->sum('amount'), 2));
         $active = $rows->where('is_active', true);
+        // «Cuota 13 de 24»: la última cuota del lote (un lote importado del ERP puede empezar en la cuota 13)
         $ofBatch = FixedCost::whereIn('batch', $rows->pluck('batch')->unique())->toBase()
-            ->selectRaw('batch, count(*) as total')->groupBy('batch')->pluck('total', 'batch');
+            ->selectRaw('batch, max(installment) as total')->groupBy('batch')->pluck('total', 'batch');
 
         return Inertia::render('Finance/Pages/FixedCosts/Index', [
             'costs'      => $rows->map(fn (FixedCost $c) => [
@@ -155,7 +156,7 @@ class FixedCostWebController extends Controller
     /** Todo o nada: con una fila mal no se guarda ninguna */
     public function import(Request $request): RedirectResponse
     {
-        [$installments, $count] = DB::transaction(function () use ($request) {
+        [$installments, $count, $batches] = DB::transaction(function () use ($request) {
             // Quien importe a la vez espera aquí y luego ve lo ya registrado como repetido
             Tenant::whereKey(current_tenant_id_or_null())->lockForUpdate()->first();
             [$rows, $errors] = $this->readImport($request);
@@ -163,20 +164,40 @@ class FixedCostWebController extends Controller
                 throw ValidationException::withMessages(['file' => implode("\n", array_slice($errors, 0, 20))]);
             }
             $installments = 0;
-            foreach ($rows as $row) {
+            $batches = [];
+            $supplierOf = function (array $row): ?int {
                 if ($row['ruc'] && ! $row['supplier_id']) {
                     // Proveedor nuevo, o uno eliminado que vuelve a usarse
                     $supplier = Supplier::withTrashed()->firstOrCreate(['ruc' => $row['ruc']], ['name' => $row['supplier_name'], 'is_active' => true]);
                     $supplier->trashed() && $supplier->restore();
-                    $row['supplier_id'] = $supplier->id;
+
+                    return $supplier->id;
                 }
-                FixedCost::issue(array_intersect_key($row, array_flip(['classification', 'detail', 'supplier_id', 'supplier_name', 'branch_id', 'amount', 'currency'])), $row['dates']);
+
+                return $row['supplier_id'];
+            };
+            if (array_key_exists('installment', current($rows))) {
+                // Exportación de cuotas del ERP: cada fila es una cuota; las del mismo costo comparten lote
+                foreach (FixedCostImport::batches($rows) as $items) {
+                    $first = $items[0];
+                    $common = ['supplier_id' => $supplierOf($first)] + array_intersect_key($first, array_flip(['classification', 'detail', 'supplier_name', 'branch_id', 'currency']));
+                    $batches[] = FixedCost::issueInstallments($common, array_map(fn ($r) => array_intersect_key($r, array_flip(['date', 'amount', 'installment', 'bank', 'account_number',
+                        'detraction_amount', 'detraction_percent', 'detraction_number'])), $items));
+                    $installments += count($items);
+                }
+
+                return [$installments, count($batches), $batches];
+            }
+            foreach ($rows as $row) {
+                $row['supplier_id'] = $supplierOf($row);
+                $batches[] = FixedCost::issue(array_intersect_key($row, array_flip(['classification', 'detail', 'supplier_id', 'supplier_name', 'branch_id', 'amount', 'currency'])), $row['dates']);
                 $installments += count($row['dates']);
             }
 
-            return [$installments, count($rows)];
+            return [$installments, count($rows), $batches];
         });
-        $this->audit->log('fixed_cost.imported', null, ['rows' => $count, 'installments' => $installments]);
+        // Los lotes creados quedan en la auditoría: así se ubica (y se anula) todo lo de una importación
+        $this->audit->log('fixed_cost.imported', null, ['rows' => $count, 'installments' => $installments, 'batches' => $batches]);
 
         return back()->with('success', "{$count} costos fijos importados con {$installments} cuotas mensuales.");
     }
