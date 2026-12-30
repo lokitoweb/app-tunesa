@@ -9,7 +9,7 @@ use Illuminate\Database\Seeder;
 /**
  * RolesAndPermissionsSeeder
  *
- * Crea los 7 roles del sistema y su matriz de permisos. Es idempotente:
+ * Crea los roles del sistema (Role::ALL) y su matriz de permisos. Es idempotente:
  * se puede volver a ejecutar tras agregar permisos nuevos.
  *
  *   php artisan db:seed --class=RolesAndPermissionsSeeder
@@ -211,6 +211,21 @@ class RolesAndPermissionsSeeder extends Seeder
             [
                 'suppliers.view', 'suppliers.manage', 'requisitions.create', 'requisitions.app', 'requisitions.view_all', 'purchasing.manage',
                 'fleet.manage', 'inventory.manage', 'assets.manage', 'fuel.manage',
+                'dashboard.view', 'attendance.mark', 'attendance.view_own', 'shifts.view_own',
+                'leave.request', 'payslips.view_own', 'profile.manage_own', 'training.view_own',
+                'benefits.view_own', 'birthdays.view', 'company_docs.view_own', 'announcements.view_own',
+            ],
+        ],
+        // Tesorería: lo financiero que ya existe (programar y pagar cuotas, caja chica, costos fijos, flujo de caja,
+        // conciliación bancaria y reportes de finanzas). No aprueba requerimientos ni autoriza caja chica ni pagos:
+        // quien paga no se autoriza a sí mismo (autorizar pagos es de los apoderados designados).
+        Role::TREASURY => [
+            'Tesorería',
+            'Programación y pago de cuotas, caja chica, costos fijos, flujo de caja, conciliación bancaria y reportes de finanzas.',
+            [
+                'treasury.view', 'treasury.pay', 'bank.reconcile', 'fixed_costs.manage',
+                // Abre la orden desde Tesorería (factura, detracción) y ve las cuentas del proveedor al pagar
+                'requisitions.create', 'requisitions.view_all', 'suppliers.view',
                 'dashboard.view', 'attendance.mark', 'attendance.view_own', 'shifts.view_own',
                 'leave.request', 'payslips.view_own', 'profile.manage_own', 'training.view_own',
                 'benefits.view_own', 'birthdays.view', 'company_docs.view_own', 'announcements.view_own',

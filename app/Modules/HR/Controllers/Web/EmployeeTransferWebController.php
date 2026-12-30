@@ -20,7 +20,7 @@ use Illuminate\Validation\Rule;
 class EmployeeTransferWebController extends Controller
 {
     /** Roles que se pueden dar en la empresa de destino (nunca Super Admin; administrador solo si quien traslada puede) */
-    private const ROLES = ['company_admin', 'hr_manager', 'manager', 'accountant', 'logistics', 'supervisor', 'employee'];
+    private const ROLES = ['company_admin', 'hr_manager', 'manager', 'accountant', 'logistics', 'treasury', 'supervisor', 'employee'];
 
     /** GET: sedes y cargos activos de la empresa de destino, para el diálogo */
     public function options(Request $request, int $id): JsonResponse

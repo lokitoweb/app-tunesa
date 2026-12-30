@@ -105,6 +105,8 @@ class SetWebTenant
         'payment-authorizations.store',
         // Eliminar colaborador: trabaja en la empresa de la persona (EmployeeDeletion)
         'employees.destroy',
+        // Aprobar o rechazar un requerimiento: se revisa dentro de la empresa del requerimiento (RequisitionWebController::review)
+        'requisitions.review',
     ];
 
     /**

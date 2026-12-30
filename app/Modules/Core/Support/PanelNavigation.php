@@ -67,7 +67,8 @@ class PanelNavigation
             ],
             'Compras y tesorería' => [
                 ['Finance', 'requisitions.create', 'requisitions.index', [], 'cart3', 'Requerimientos y compras', $request->routeIs('requisitions.*'),
-                    fn () => $hasTenant && $user->hasPermission('requisitions.approve') ? \App\Modules\Finance\Models\Requisition::where('stage', 'requested')->count() : 0],
+                    // El Super Admin aprueba en todas: en la vista global, los pendientes de todas las empresas
+                    fn () => ($hasTenant || $user->isSuperAdmin()) && $user->hasPermission('requisitions.approve') ? \App\Modules\Finance\Models\Requisition::where('stage', 'requested')->count() : 0],
                 ['Finance', \App\Modules\Finance\Models\Signatory::authorizableTenantIds($user) !== [], 'payment-authorizations.index', [], 'patch-check', 'Autorizar pagos', $request->routeIs('payment-authorizations.*'),
                     fn () => \App\Modules\Finance\Services\PaymentAuthorizations::pendingQuery($user)->count()],
                 ['Finance', 'treasury.view', 'treasury.index', [], 'bank', 'Tesorería y pagos', $request->routeIs('treasury.*')],

@@ -98,6 +98,7 @@ class User extends Authenticatable
         'manager'       => 60, // Gerencia: mismo nivel que RRHH (uno no crea al otro)
         'accountant'    => 50,
         'logistics'     => 50,
+        'treasury'      => 50,
         'supervisor'    => 40,
         'employee'      => 20,
     ];

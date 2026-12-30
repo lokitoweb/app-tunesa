@@ -61,7 +61,10 @@ class RequisitionWebController extends Controller
         $agency = trim((string) $request->query('agency')) ?: null;
         $paid = fn ($q) => $q->where('paid_amount', '>', 0);
 
+        // Vista global del Super Admin: cada fila dice de qué empresa es
+        $global = $request->user()->isSuperAdmin() && ! app(TenantContext::class)->resolved();
         $requisitions = $this->visible($request)
+            ->when($global, fn ($q) => $q->with('tenant:id,company_name'))
             ->with(['supplier:id,name', 'user:id,first_name,last_name', 'quotations:id,requisition_id,file_path,is_selected',
                 'paymentInstallments:id,requisition_id,amount,paid_amount', 'paymentInstallments.cancellations:id,payment_installment_id,amount,paid_at,voucher_path'])
             ->withCount('items')
@@ -102,6 +105,7 @@ class RequisitionWebController extends Controller
                 'amount'         => $r->amount,
                 'currency'       => $r->currency,
                 'is_direct'      => (bool) $r->is_direct_payment,
+                'company'        => $global ? $r->tenant?->company_name : null,
             ] + $this->paymentSummary($r));
 
         $totals = $this->visible($request)->toBase()->selectRaw('stage, count(*) as total')->groupBy('stage')->pluck('total', 'stage');
@@ -310,6 +314,11 @@ class RequisitionWebController extends Controller
             'notes'    => ['nullable', 'required_if:decision,rejected', 'string', 'max:100'],
         ], ['notes.required_if' => 'Indica el motivo del rechazo.']);
 
+        // Vista global del Super Admin (todas las empresas): revisa dentro de la empresa del requerimiento, como si la
+        // hubiera elegido en el selector (su bitácora, sus avisos y, si es de pago, su Tesorería), sin cambiarle la vista
+        if ($request->user()->isSuperAdmin() && ! app(TenantContext::class)->resolved()) {
+            app(\App\Modules\Core\Middleware\SetWebTenant::class)->activate(Tenant::findOrFail($this->visible($request)->findOrFail($id)->tenant_id));
+        }
         $r = $this->visible($request)->findOrFail($id);
         abort_unless($this->canReview($r, $request->user()), 403);
         DB::transaction(function () use ($r, $data, $request) {
