@@ -299,9 +299,12 @@ class User extends Authenticatable
     public function permissionSlugs(?int $tenantId = null): array
     {
         // Empresa cuyos permisos rigen: la suya, o la que supervisa por acceso asignado (su rol base, con los
-        // ajustes que esa empresa hizo a ese rol; su rol propio solo existe en su empresa)
+        // ajustes que esa empresa hizo a ese rol). Su rol propio ("Operador logístico"…) se define en su empresa y lo
+        // lleva tal cual a las empresas que le asignaron; en otra empresa cualquiera no rige
         $tenantId ??= $this->permissionTenantId();
-        $customId = $tenantId === ($this->tenant_id ? (int) $this->tenant_id : null) ? $this->custom_role_id : null;
+        $own = $this->tenant_id ? (int) $this->tenant_id : null;
+        $customId = $this->custom_role_id && $tenantId && ($tenantId === $own || in_array($tenantId, $this->extraTenantIds(), true))
+            ? $this->custom_role_id : null;
         $cacheKey = "permission_slugs:{$tenantId}";
         // Mismo rol en la misma empresa = mismos permisos: listas de personas no consultan una vez por fila
         $memo = app(self::PERMISSION_MEMO);
@@ -310,12 +313,12 @@ class User extends Authenticatable
             $this->permissionCache[$cacheKey] = $this->withOwnGrants($memo[$memoKey], $tenantId);
         }
         if (! array_key_exists($cacheKey, $this->permissionCache)) {
-            // Rol propio de la empresa: parte de su rol base y aplica sus propias diferencias
-            [$base, $key] = [$this->role, $this->role];
-            if ($customId && $tenantId && self::overridesTableReady()) {
-                $custom = Role::query()->whereKey($customId)->where('tenant_id', $tenantId)->first(['id', 'slug', 'base_role']);
+            // Rol propio de su empresa: parte de su rol base y aplica sus propias diferencias (las de su empresa)
+            [$base, $key, $overridesTenant] = [$this->role, $this->role, $tenantId];
+            if ($customId && $own && self::overridesTableReady()) {
+                $custom = Role::query()->whereKey($customId)->where('tenant_id', $own)->first(['id', 'slug', 'base_role']);
                 if ($custom?->base_role === $this->role) {
-                    $key = $custom->slug;
+                    [$key, $overridesTenant] = [$custom->slug, $own];
                 }
             }
 
@@ -326,7 +329,7 @@ class User extends Authenticatable
 
             // Lo que la empresa cambió en Configuración › Roles y permisos: estándar + concedidos − quitados
             if ($tenantId && self::overridesTableReady()) {
-                $overrides = RolePermissionOverride::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('role', $key)
+                $overrides = RolePermissionOverride::withoutGlobalScopes()->where('tenant_id', $overridesTenant)->where('role', $key)
                     ->join('permissions', 'permissions.id', '=', 'role_permission_overrides.permission_id')
                     ->pluck('role_permission_overrides.granted', 'permissions.slug');
                 $slugs = array_values(array_unique(array_merge(
