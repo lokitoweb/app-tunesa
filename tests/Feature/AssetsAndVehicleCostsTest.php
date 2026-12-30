@@ -115,6 +115,73 @@ class AssetsAndVehicleCostsTest extends TestCase
         $this->actingAs($supervisor)->get('/fixed-costs/template')->assertForbidden();
     }
 
+    public function test_the_erp_installment_export_is_imported_row_by_row_into_batches_and_never_twice(): void
+    {
+        $this->seedRoles();
+        $acme = $this->makeTenant('acme', ['company_name' => 'Acme Expres SAC']);
+        $other = $this->makeTenant('other', ['company_name' => 'Otra Empresa S.A.']);
+        $accountant = $this->makeUser($acme, 'accountant');
+        DB::table('user_tenant_access')->insert(['user_id' => $accountant->id, 'tenant_id' => $other->id, 'created_at' => now(), 'updated_at' => now()]);
+        $this->actingAs($accountant);
+
+        $header = ['empresa', 'clasif', 'proveedor', 'ruc', 'banco', 'cuenta', 'glosa', 'fecha', 'monto', 'moneda', 'cuota', 'detraccion', 'monto detraccion', '% detraccion'];
+        $this->assertTrue(FixedCostImport::isInstallmentLayout($header));
+        $this->assertFalse(FixedCostImport::isInstallmentLayout(array_keys(FixedCostImport::COLUMNS)));
+        $file = function (array $rows) use ($header) {
+            $path = tempnam(sys_get_temp_dir(), 'cf') . '.xlsx';
+            SpreadsheetRows::export($path, 'Hoja1', $header, $rows);
+
+            return new UploadedFile($path, 'gastos_fijos.xlsx', null, null, true);
+        };
+        // El nombre de la empresa no es idéntico (S.A.C. / SAC), los montos traen ruido de coma flotante o 4 decimales
+        // (se guardan en céntimos) y la fecha, hora
+        $loan = fn (string $date, float $amount, int $n) => ['ACME EXPRES S.A.C.', 'PRESTAMOS', 'BANCO  UNO S.A', '20100047218', '02-BCP', '123-456-CTE. SOLES', 'PRESTAMO BCP 911', $date, $amount, 'Dólares', $n, 'NULL', 'NULL', 'NULL'];
+        $rent = fn (string $glosa, int $n, string $date) => ['Acme Expres SAC', 'ARRENDAMIENTO', 'PIZAN MERCY', 'NULL', '', '', $glosa, $date, 2500, 'soles', $n, '0', '0', '0'];
+        $soat = ['ACME EXPRES S.A.C.', 'SEGUROS - SOAT', 'RIMAC SEGUROS', '20100041953', '', '', 'RUTA DE PAGO 1177', '2027-01-21 13:54:36', 720, 'Dólares', 9, 'D-55', 43.2, 6];
+        $rows = [
+            $loan('2027-01-30', 17376.740000000002, 49), $loan('2027-02-28', 17376.7382, 50),
+            // Dos alquileres con la misma glosa (uno con doble espacio) y cuotas que se cruzan: dos lotes, la glosa tal cual
+            $rent('ALQUILER  DE LOCAL', 7, '2027-01-01'), $rent('ALQUILER  DE LOCAL', 8, '2027-02-01'),
+            $rent('ALQUILER DE LOCAL', 7, '2027-01-01'), $rent('ALQUILER DE LOCAL', 8, '2027-02-01'),
+            // Una fila repetida en el archivo entra tal cual, en otro lote
+            $soat, $soat,
+            ['OTRA EMPRESA SA'] + $soat,
+        ];
+
+        $preview = $this->postJson('/fixed-costs/import/preview', ['file' => $file($rows)])->assertOk()->json();
+        $this->assertSame([8, 8, 0, 1, 8], [$preview['count'], $preview['valid'], $preview['invalid'], $preview['others'], $preview['installments']], json_encode($preview['errors']));
+        $this->assertEquals([['year' => '2027', 'currency' => 'PEN', 'total' => 10000], ['year' => '2027', 'currency' => 'USD', 'total' => 36193.48]], $preview['totals']);
+
+        // Todo o nada: una fila mal y no entra ninguna
+        $bad = [[11 => 'NO'] + $soat, [8 => 'diez'] + $soat, [7 => '31/02/2027'] + $soat, [0 => 'Nadie SAC'] + $soat];
+        $errors = $this->postJson('/fixed-costs/import/preview', ['file' => $file(array_map(function ($r) { ksort($r); return $r; }, $bad))])->assertOk()->json('errors');
+        $this->assertCount(3, $errors, json_encode($errors));
+        $this->post('/fixed-costs/import', ['file' => $file([$loan('2027-01-30', 100, 1), [0 => 'Nadie SAC'] + $soat])])->assertSessionHasErrors('file');
+        $this->assertSame(0, FixedCost::withoutGlobalScopes()->count());
+
+        $this->post('/fixed-costs/import', ['file' => $file($rows)])->assertSessionHasNoErrors();
+        $costs = FixedCost::withoutGlobalScopes()->orderBy('id')->get();
+        $this->assertSame(8, $costs->count());
+        $this->assertSame([$acme->id], $costs->pluck('tenant_id')->unique()->values()->all(), 'lo de la otra empresa no entra');
+        $this->assertSame([[49, 50], [7, 8], [7, 8], [9], [9]], $costs->groupBy('batch')->map(fn ($b) => $b->pluck('installment')->all())->values()->all());
+        $first = $costs[0];
+        $this->assertSame(['2027-01-30', '2027-01', 17376.74, 'USD', '02-BCP', '123-456-CTE. SOLES', null, null], [$first->date->toDateString(), $first->period, (float) $first->amount, $first->currency, $first->bank, $first->account_number, $first->detraction_amount, $first->detraction_percent]);
+        $this->assertSame(Supplier::withoutGlobalScopes()->where('ruc', '20100047218')->sole()->id, $first->supplier_id);
+        $this->assertSame(['ALQUILER  DE LOCAL', null, null, null], [$costs[2]->detail, $costs[2]->supplier_id, $costs[2]->detraction_amount, $costs[2]->detraction_number]);
+        $this->assertSame(['2027-01-21', 43.2, 6, 'D-55'], [$costs[6]->date->toDateString(), (float) $costs[6]->detraction_amount, (int) $costs[6]->detraction_percent, $costs[6]->detraction_number]);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'fixed_cost.imported']);
+
+        // El mismo archivo no entra dos veces; anulado su lote, sí
+        $again = $this->postJson('/fixed-costs/import/preview', ['file' => $file($rows)])->assertOk()->json();
+        $this->assertSame(8, $again['invalid']);
+        $this->assertStringContainsString('ya está registrada en 01/2027', $again['errors'][0]);
+        $this->post('/fixed-costs/import', ['file' => $file([$loan('2027-01-30', 100, 49)])])->assertSessionHasErrors('file');
+        FixedCost::withoutGlobalScopes()->where('batch', $first->batch)->update(['is_active' => false]);
+        $this->post('/fixed-costs/import', ['file' => $file([$loan('2027-01-30', 100, 49)])])->assertSessionHasNoErrors();
+        $this->get('/fixed-costs?month=2027-01')->assertInertia(fn ($p) => $p->where('costs', fn ($c) => collect($c)->where('installment', 49)->where('is_active', true)->where('bank', '02-BCP')->where('amount', 100.0)->count() === 1)
+            ->where('costs', fn ($c) => collect($c)->where('installment', 7)->every(fn ($r) => $r['of'] === 8)));
+    }
+
     public function test_a_vehicle_report_adds_every_module_once(): void
     {
         $this->seedRoles();

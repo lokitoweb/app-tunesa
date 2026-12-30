@@ -20,7 +20,17 @@ final class SpreadsheetRows
      */
     public static function read(string $path, array $columns): array
     {
-        $data = self::grid($path);
+        return self::rows(self::grid($path), $columns);
+    }
+
+    /**
+     * Lo mismo que read() sobre una grilla ya leída (para revisar el encabezado antes de elegir las columnas).
+     *
+     * @param  array<int, array<int, mixed>>  $data  grilla con el encabezado en la primera fila
+     * @return array<int, array<string, mixed>>
+     */
+    public static function rows(array $data, array $columns): array
+    {
         $map = self::headerMap(array_shift($data) ?? [], $columns);
         $rows = [];
         foreach ($data as $i => $cells) {
